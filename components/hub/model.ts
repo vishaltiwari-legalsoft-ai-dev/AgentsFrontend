@@ -57,6 +57,11 @@ export const AGENTS: HubAgent[] = [
     makes: "A row per message in your own sheet, every five minutes. It never sends, labels, deletes or marks mail — it only reads.",
   },
   {
+    id: "a13", mono: "PR", name: "PR Writer", role: "Press releases & bylines", live: true,
+    desc: "Turns one sentence of company news into a fact-checked press release or byline, packaged for your team's review.",
+    makes: "A draft with its fact-check, quotes for approval, SEO and a distribution plan. It never sends anything.",
+  },
+  {
     id: "a3", mono: "CW", name: "Copywriter", role: "Words that convert", live: false,
     desc: "Drafts landing copy, emails, and posts in your brand voice.",
     makes: "Landing copy and email bodies.",
@@ -86,7 +91,7 @@ export const AGENTS: HubAgent[] = [
 export const LIVE_AGENTS = AGENTS.filter((a) => a.live);
 export const agentById = (id: string): HubAgent | undefined => AGENTS.find((a) => a.id === id);
 
-/** Agent id to workspace slug, for the six that have a workspace behind them. */
+/** Agent id to workspace slug, for the seven that have a workspace behind them. */
 export const WORKSPACE_SLUG: Record<string, string> = {
   a1: "art",
   a2: "seo",
@@ -94,6 +99,7 @@ export const WORKSPACE_SLUG: Record<string, string> = {
   a9: "blog",
   a10: "geo",
   a12: "inbox",
+  a13: "pr",
 };
 
 export const agentBySlug = (slug: string): HubAgent | undefined =>
@@ -138,13 +144,19 @@ export interface Panel {
  *   admin        the admin reads                             — 403s
  */
 export const PANELS: Panel[] = [
+  // Since 2026-10-08 a member — a sub-manager or a reportee — gets Home, the
+  // specialists and Settings. The workspace-wide views (Issues, Runs, Brands,
+  // Integrations) are the admin's: what the team is doing is read on Home by
+  // the sub-manager, for their own reportees only. The backend refuses
+  // `/api/issues` to a member as well; the other three read only what the
+  // caller may see, and are hidden here because they are not the member's job.
   { id: "home", label: "Home", icon: "home", group: "Work", title: "Home", gate: null, inGeoScope: true },
-  { id: "issues", label: "Issues", icon: "issues", group: "Work", title: "Issues", gate: null, inGeoScope: true },
+  { id: "issues", label: "Issues", icon: "issues", group: "Work", title: "Issues", gate: "admin", inGeoScope: true },
   { id: "agents", label: "Agents", icon: "agents", group: "Work", title: "Agents", gate: null, inGeoScope: true },
-  { id: "runs", label: "Runs", icon: "runs", group: "Work", title: "Runs", gate: null, inGeoScope: true },
-  { id: "library", label: "Library", icon: "library", group: "Assets", title: "Library", gate: null, inGeoScope: false },
+  { id: "runs", label: "Runs", icon: "runs", group: "Work", title: "Runs", gate: "admin", inGeoScope: true },
+  { id: "library", label: "Brands", icon: "vendors", group: "Assets", title: "Brands", gate: "admin", inGeoScope: false },
   { id: "models", label: "Models", icon: "models", group: "Setup", title: "Models", gate: "creator", inGeoScope: false },
-  { id: "integrations", label: "Integrations", icon: "integrations", group: "Setup", title: "Integrations", gate: null, inGeoScope: false },
+  { id: "integrations", label: "Integrations", icon: "integrations", group: "Setup", title: "Integrations", gate: "admin", inGeoScope: false },
   { id: "schedule", label: "Schedule", icon: "plan", group: "Setup", title: "Schedule", gate: "creator", inGeoScope: false },
   { id: "settings", label: "Settings", icon: "settings", group: "Setup", title: "Settings", gate: null, inGeoScope: true },
   { id: "admin", label: "Admin", icon: "admin", group: "Setup", title: "Admin", gate: "admin", inGeoScope: false },
@@ -288,4 +300,33 @@ export function initials(name: string): string {
   if (!parts.length) return "??";
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
+/* ------------------------------------------------------- work-bar subjects -- */
+
+/** Up to this many subjects sit in the work bar as chips; past it they fold
+ *  into one picker. Twelve brands as chips wrapped every label and pushed the
+ *  row out of its card; five short ones still read at a glance. */
+export const SUBJECT_CHIPS_MAX = 5;
+
+export const usesSubjectPicker = (count: number): boolean => count > SUBJECT_CHIPS_MAX;
+
+/** Letters and digits only, lower-cased: "US Immigration AI" and
+ *  "usimmigration" are the same search, and so are "legal soft" and
+ *  "LegalSoft" — the registry's casing and spacing are not the reader's. */
+const squash = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** The picker's search. Every word typed must appear in the name (or be the
+ *  initials); names that start with the search come first, and the registry's
+ *  order holds inside each group. An empty search is the whole list. */
+export function filterSubjects<T extends { name: string; ab?: string }>(items: readonly T[], query: string): T[] {
+  const words = query.split(/\s+/).map(squash).filter(Boolean);
+  if (!words.length) return [...items];
+  const whole = words.join("");
+  const hits = items.filter((it) => {
+    const name = squash(it.name);
+    return words.every((w) => name.includes(w)) || (!!it.ab && squash(it.ab) === whole);
+  });
+  const lead = hits.filter((it) => squash(it.name).startsWith(whole));
+  return [...lead, ...hits.filter((it) => !lead.includes(it))];
 }

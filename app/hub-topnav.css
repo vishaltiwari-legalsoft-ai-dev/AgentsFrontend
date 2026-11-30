@@ -1,0 +1,1583 @@
+/* The revamped top-nav shell (panel views only; workspaces still use the rail).
+ *
+ * Three decisions carry the whole look:
+ *
+ *   1. The page is engineering paper — true white under a full-page grid of
+ *      graphite dots, vignetted so it is present everywhere and loud nowhere.
+ *   2. The type is Inter, set quiet: medium weights, tight tracking, no width
+ *      games. Archivo keeps the rail shell and the workspaces; this shell
+ *      re-fonts itself at the `.app2` boundary.
+ *   3. The header is a floating glass capsule over the dots, not a bar nailed
+ *      across the top: hairline edge, top highlight, long soft shadow. The
+ *      active section is a raised white chip with a marigold point — the one
+ *      place the brand colour appears in the chrome.
+ *
+ * Inside `.app2` the page colour token is re-pinned to true white so every
+ * rule that paints `--bg` agrees with the page behind it. Dark theme keeps
+ * its own palette; the paper flips to white dots on graphite.
+ *
+ * Class names are namespaced (tnav / app2) because the two older systems in
+ * this stylesheet stack already own the plain words (`.stage`, `.head`).
+ */
+
+/* Inter 4, variable and self-hosted: one file covers 100–900, so every weight
+   below is the real cut, never a synthesized bold. */
+@font-face {
+  font-family: "InterVariable";
+  src: url("/fonts/InterVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "InterVariable";
+  src: url("/fonts/InterVariable-Italic.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+
+.app2 {
+  position: relative;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  --bg: #FFFFFF;
+  /* Flat, sparkling white on purpose: any ambient wash up here read as a
+     grey-yellow tint over the page. The paper's only texture is the dots. */
+  background: var(--bg);
+  font-family: "InterVariable", "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  font-optical-sizing: auto;
+  letter-spacing: -0.011em;
+  font-feature-settings: "cv11" 1, "ss01" 1;
+}
+
+/* The dotted paper: one dot every 22px, everywhere, fading a little with
+   depth so long pages end quieter than they begin. Fixed, so the paper holds
+   still while the work scrolls over it. */
+.app2::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle, rgba(31, 36, 44, 0.055) 1px, transparent 1.1px);
+  background-size: 22px 22px;
+  -webkit-mask-image: linear-gradient(180deg, #000, rgba(0, 0, 0, 0.45));
+  mask-image: linear-gradient(180deg, #000, rgba(0, 0, 0, 0.45));
+}
+
+.app2 > * { position: relative; z-index: 1; }
+
+[data-theme="dark"] .app2 {
+  --bg: #0B132B;
+  background: var(--bg);
+}
+[data-theme="dark"] .app2::before {
+  background-image: radial-gradient(circle, rgba(168, 183, 224, 0.09) 1px, transparent 1.1px);
+}
+
+/* ---------- the floating header ---------- */
+
+.tnav {
+  position: sticky; top: 0; z-index: 40;
+  padding: 12px 24px 8px;
+}
+
+/* A soft veil above the capsule, so content sliding through the gap over it
+   dissolves instead of scraping the viewport edge. */
+.tnav::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 24px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bg) 94%, transparent), transparent);
+  pointer-events: none;
+}
+
+.tnav__in {
+  position: relative;
+  display: flex; align-items: center; gap: var(--s4);
+  max-width: calc(var(--measure) + 48px);
+  margin: 0 auto;
+  min-height: 56px;
+  padding: 0 10px 0 20px;
+  background: color-mix(in srgb, var(--bg) 74%, transparent);
+  backdrop-filter: blur(20px) saturate(1.5);
+  border: 1px solid color-mix(in srgb, var(--fg) 9%, transparent);
+  border-radius: var(--r-pill);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.75),
+    0 1px 2px rgba(13, 15, 18, 0.04),
+    0 20px 48px -28px rgba(13, 15, 18, 0.35);
+}
+[data-theme="dark"] .tnav__in {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    0 20px 48px -28px rgba(0, 0, 0, 0.7);
+}
+
+/* brand */
+
+.tnav__brand { display: flex; align-items: center; gap: 10px; padding: 4px 2px; border-radius: var(--r-pill); }
+
+.tnav__glyph {
+  width: 24px; height: 24px; flex: 0 0 auto;
+  border-radius: 8px; background: var(--mark);
+  box-shadow: inset 0 -8px 0 var(--fg), inset 0 0 0 1px rgba(13, 15, 18, 0.08);
+}
+
+.tnav__names { display: flex; flex-direction: column; gap: 1px; line-height: 1.1; text-align: left; min-width: 0; }
+.tnav__names b { color: var(--fg); font-size: 14px; font-weight: 650; letter-spacing: -0.02em; }
+.tnav__names em {
+  font-style: normal; font-size: 8px; font-weight: 600;
+  letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--fg-3); white-space: nowrap;
+}
+
+/* nav — quiet text; the section you are on is a raised white chip carrying a
+   marigold point. No overflow rule here, on purpose: the Setup and account
+   menus hang below this row as absolutely-positioned children, and any
+   overflow value but `visible` would clip them. Small screens swap the
+   labels for their icons instead (media block below). */
+
+.tnav__nav {
+  display: flex; align-items: center; gap: 2px;
+  min-width: 0; margin-left: var(--s3);
+}
+
+.tnav__item {
+  position: relative;
+  display: inline-flex; align-items: center; gap: 7px;
+  height: 36px; padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  font-size: 13px; font-weight: 500;
+  color: var(--fg-2);
+  white-space: nowrap;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+.tnav__item svg { display: none; width: 17px; height: 17px; flex: 0 0 auto; }
+.tnav__item:hover, .tnav__item.is-open { color: var(--fg); background: color-mix(in srgb, var(--fg) 5%, transparent); }
+
+.tnav__item.is-on {
+  color: var(--fg); font-weight: 600;
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--fg) 8%, transparent);
+  box-shadow: 0 1px 2px rgba(13, 15, 18, 0.06), 0 6px 16px -10px rgba(13, 15, 18, 0.25);
+}
+.tnav__item.is-on::before {
+  content: "";
+  width: 5px; height: 5px; flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--mark);
+  box-shadow: inset 0 0 0 1px rgba(13, 15, 18, 0.12);
+}
+[data-theme="dark"] .tnav__item.is-on { background: var(--surface-2); }
+
+.tnav__count {
+  margin-left: 1px;
+  font-size: 10px; font-weight: 550; font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+  transform: translateY(-4px);
+}
+
+/* The sprite's chevron points right; closed reads "opens downward", open
+   flips it. */
+.tnav__caret { display: inline-flex; margin: 1px 0 0 -1px; opacity: 0.5; }
+.tnav__caret svg { display: block; width: 11px; height: 11px; transform: rotate(90deg); transition: transform var(--t-fast) var(--ease); }
+.tnav__item.is-open .tnav__caret svg { transform: rotate(-90deg); }
+
+/* menus */
+
+.tnav__drop { position: relative; }
+
+.tnav__menu {
+  position: absolute; top: calc(100% + 12px);
+  min-width: 248px; padding: 7px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(16px) saturate(1.4);
+  border: 1px solid color-mix(in srgb, var(--fg) 9%, transparent);
+  border-radius: 16px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 32px 72px -28px rgba(13, 15, 18, 0.35),
+    0 6px 18px -8px rgba(13, 15, 18, 0.12);
+  display: grid; gap: 1px;
+  z-index: 50;
+  animation: tnav-pop var(--t-fast) var(--ease) both;
+}
+[data-theme="dark"] .tnav__menu { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 32px 72px -28px rgba(0, 0, 0, 0.8); }
+@keyframes tnav-pop { from { opacity: 0; transform: translateY(-5px) scale(0.99); } to { opacity: 1; transform: none; } }
+
+.tnav__menu--nav { left: 0; }
+.tnav__menu--user { right: 0; }
+
+.tnav__mi {
+  display: flex; align-items: center; gap: 11px;
+  width: 100%; min-height: 37px; padding: 0 11px;
+  border-radius: 10px;
+  font-size: 13px; font-weight: 500; color: var(--fg);
+  text-align: left;
+  transition: background var(--t-fast) var(--ease);
+}
+.tnav__mi svg { width: 16px; height: 16px; flex: 0 0 auto; color: var(--fg-3); }
+.tnav__mi:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.tnav__mi:hover svg { color: var(--fg); }
+.tnav__mi.is-on { background: var(--mark-row); }
+.tnav__mi.is-on svg { color: var(--mark-ink); }
+.tnav__mi .tnav__count { margin-left: auto; transform: none; }
+
+.tnav__who {
+  display: flex; flex-direction: column; gap: 1px;
+  padding: 10px 11px 12px; margin-bottom: 6px;
+  border-bottom: 1px solid var(--rule-soft);
+  line-height: 1.35;
+}
+.tnav__who b { font-size: 13px; font-weight: 600; }
+.tnav__who em { font-style: normal; font-size: 11px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; }
+.tnav__tier {
+  align-self: start;
+  margin-top: 7px; padding: 2.5px 9px;
+  border: 1px solid var(--rule); border-radius: var(--r-pill);
+  font-size: 8.5px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--fg-2);
+  background: var(--surface-2);
+}
+
+/* right-side ops */
+
+.tnav__ops { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+
+.tnav__ic {
+  position: relative;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px;
+  border: 1px solid transparent; border-radius: var(--r-pill);
+  color: var(--fg-2);
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.tnav__ic svg { width: 17px; height: 17px; }
+.tnav__ic:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 5%, transparent); }
+
+/* The search control reads as the field it opens, not as another icon. */
+.tnav__search {
+  width: auto; min-width: 168px;
+  justify-content: flex-start; gap: 8px;
+  padding: 0 7px 0 12px;
+  border-color: color-mix(in srgb, var(--fg) 9%, transparent);
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  color: var(--fg-3);
+  font-size: 12.5px; font-weight: 450;
+}
+.tnav__search svg { width: 14px; height: 14px; }
+.tnav__search:hover { border-color: color-mix(in srgb, var(--fg) 18%, transparent); background: var(--surface); color: var(--fg-2); }
+.tnav__search .tnav__slabel { flex: 1 1 auto; text-align: left; }
+.tnav__search kbd {
+  font: inherit; font-size: 10px; font-weight: 550; letter-spacing: 0.02em; color: var(--fg-3);
+  padding: 2px 6px;
+  border: 1px solid var(--rule); border-radius: 6px;
+  background: var(--surface);
+  box-shadow: inset 0 -1px 0 var(--rule-soft);
+}
+
+.tnav__dot {
+  position: absolute; top: 7px; right: 8px;
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--gap); border: 1px solid var(--bg);
+}
+
+.tnav__av {
+  display: grid; place-items: center;
+  width: 34px; height: 34px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--fg) 84%, #fff), var(--fg));
+  color: var(--bg);
+  font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 2px rgba(13, 15, 18, 0.25);
+  transition: box-shadow var(--t-fast) var(--ease);
+}
+.tnav__av:hover, .tnav__av.is-open {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 1px 2px rgba(13, 15, 18, 0.25),
+    0 0 0 3px color-mix(in srgb, var(--fg) 12%, transparent);
+}
+
+/* Chrome buttons go fully round to sit in the capsule. */
+.tnav .btn--sm { min-height: 36px; padding: 0 16px; font-size: 12.5px; font-weight: 600; border-radius: var(--r-pill); }
+.app2 .btn--solid {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px rgba(13, 15, 18, 0.25);
+}
+.app2 .btn--mark {
+  box-shadow: inset 0 -1px 0 rgba(13, 15, 18, 0.14), 0 1px 2px rgba(13, 15, 18, 0.12);
+}
+.app2 .btn { border-radius: 9px; }
+
+/* ---------- the stage under it ---------- */
+
+.app2__stage {
+  flex: 1; width: 100%;
+  max-width: calc(var(--measure) + 64px);
+  margin: 0 auto;
+  padding: 40px 32px 110px;
+}
+
+/* The eyebrow: where you are and what the panel is doing, said once, small,
+   above the hero — with the account's spend kept quietly to the right. */
+.app2__head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s4);
+  margin-bottom: 40px;
+}
+.app2__head h1 {
+  font-size: 10px; font-weight: 650;
+  letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--fg-3);
+}
+.app2__head p { margin: 5px 0 0; font-size: 12px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+
+.app2__head .spend { gap: 22px; }
+.app2__head .spend b { font-size: 13px; font-weight: 600; }
+.app2__head .spend span { font-size: 8px; font-weight: 600; letter-spacing: 0.12em; }
+
+/* `.canvas` pads itself for the old frame; the stage already owns those
+   margins, so inside it the canvas is just the content column. */
+.app2__stage .canvas { padding: 0; max-width: none; }
+
+/* ---------- editorial scale, set in Inter ---------- */
+
+.app2 h1, .app2 h2, .app2 h3, .app2 h4 { letter-spacing: -0.02em; }
+
+.app2 .phead { margin-bottom: 64px; }
+
+.app2 .statement {
+  max-width: 26ch;
+  font-size: clamp(27px, 2.8vw, 38px);
+  font-weight: 560;
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+}
+
+/* The prototype's marigold swipe filled the phrase; here it thins to a
+   marker underline — same reveal, a tenth of the ink. */
+.app2 .statement b { color: inherit; }
+.app2 .statement b::before {
+  top: auto; bottom: 0.03em; height: 0.14em;
+  transform: none;
+  border-radius: 2px;
+  opacity: 0.95;
+}
+
+.app2 .lede { margin-top: 16px; font-size: 14.5px; font-weight: 450; max-width: 62ch; color: var(--fg-2); }
+
+.app2 .band { margin-bottom: 96px; }
+
+.app2 .rule-head { padding-bottom: 11px; margin-bottom: var(--s4); border-bottom-color: var(--rule); }
+.app2 .rule-head h2 {
+  font-size: 11px; font-weight: 650;
+  letter-spacing: 0.15em; text-transform: uppercase;
+  color: var(--fg-2);
+}
+.app2 .rule-head p { font-size: 13px; }
+.app2 .rule-head .aside { font-weight: 550; }
+
+/* Interactive cards lift; paper stays still. */
+.app2 .job {
+  padding: 10px 15px 11px;
+  border-radius: var(--r-card);
+  border-color: var(--rule);
+  background: var(--surface);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.app2 .job:hover, .app2 .job:focus-visible {
+  border-color: var(--rule-hard);
+  background: var(--surface);
+  transform: translateY(-1px);
+  box-shadow: 0 14px 30px -18px rgba(13, 15, 18, 0.3);
+}
+.app2 .job b { font-weight: 600; }
+
+.app2 .add {
+  border-radius: var(--r-card);
+  padding: 11px 13px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(13, 15, 18, 0.04);
+}
+
+/* ---------- small screens ---------- */
+
+@media (max-width: 900px) {
+  .tnav { padding: 8px 12px 6px; }
+  .tnav__in { padding: 0 8px 0 14px; gap: var(--s3); min-height: 50px; }
+  .tnav__names em { display: none; }
+  /* labels become their icons */
+  .tnav__item span:not(.tnav__count) { display: none; }
+  .tnav__item svg { display: block; }
+  .tnav__item { padding: 0 10px; }
+  .tnav__search { min-width: 0; width: 36px; padding: 0; justify-content: center; }
+  .tnav__search .tnav__slabel, .tnav__search kbd { display: none; }
+  .app2__stage { padding: var(--s5) 16px 72px; }
+  .app2 .statement { font-size: clamp(24px, 6.5vw, 30px); }
+}
+
+/* ---------- the field guide (Home) ---------- */
+
+/* How the hub works: one slim line inside the lede, not three cards. The
+   lede's measure is for prose; a strip of three steps needs the row. */
+.app2 .lede:has(.hgw) { max-width: none; }
+.hgw { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.hgw > span { display: inline-flex; align-items: baseline; gap: 7px; white-space: nowrap; }
+.hgw > span b {
+  display: inline-grid; place-items: center; align-self: center;
+  width: 17px; height: 17px;
+  border-radius: 50%;
+  background: var(--mark); color: var(--mark-ink);
+  font-size: 9.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 0 0 1px rgba(13, 15, 18, 0.1);
+}
+.hgw > i { width: 22px; height: 1px; background: var(--rule-hard); }
+
+/* The specialists: one contained master–detail module. The list keeps its
+   place on the left; exactly one manual is open on the right — never six
+   cards fighting down the page. */
+
+.hgm {
+  display: grid; grid-template-columns: 252px minmax(0, 1fr);
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(13, 15, 18, 0.04), 0 24px 56px -44px rgba(13, 15, 18, 0.4);
+  overflow: hidden;
+}
+
+.hgm__list {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 10px;
+  border-right: 1px solid var(--rule-soft);
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+}
+
+.hgm__row {
+  display: flex; align-items: center; gap: 11px;
+  padding: 9px 11px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  text-align: left;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+.hgm__row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.hgm__row.is-on {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--fg) 8%, transparent);
+  box-shadow: 0 1px 2px rgba(13, 15, 18, 0.05), 0 6px 16px -10px rgba(13, 15, 18, 0.18);
+}
+
+.hgm__who { display: flex; flex-direction: column; gap: 0; min-width: 0; line-height: 1.3; }
+.hgm__who b { font-size: 13px; font-weight: 600; letter-spacing: -0.01em; }
+.hgm__who em { font-style: normal; font-size: 10.5px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.hgm__detail { padding: 20px 24px 20px; min-width: 0; animation: hgm-in var(--t) var(--ease) both; }
+@keyframes hgm-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+.hgm__head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s4);
+  padding-bottom: 14px; margin-bottom: 14px;
+  border-bottom: 1px solid var(--rule-soft);
+}
+.hgm__id { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.hgm__id b { font-size: 15px; font-weight: 600; letter-spacing: -0.015em; }
+.hgm__id em { font-style: normal; font-size: 12.5px; line-height: 1.5; color: var(--fg-2); max-width: 52ch; }
+.hgm__acts { display: flex; gap: 8px; flex: 0 0 auto; }
+
+/* the manual body (shared vocabulary, used inside the module) */
+
+.hg__manual { display: grid; gap: 12px; }
+.hg__manual > p { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--fg-2); }
+.hg__manual b { font-weight: 600; color: var(--fg); }
+
+.hg__steps {
+  margin: 0; padding: 0; list-style: none;
+  counter-reset: hgstep;
+  display: grid; gap: 8px;
+}
+.hg__steps li {
+  counter-increment: hgstep;
+  position: relative;
+  padding-left: 30px;
+  font-size: 12.5px; line-height: 1.55; color: var(--fg-2);
+  max-width: 74ch;
+}
+.hg__steps li::before {
+  content: counter(hgstep);
+  position: absolute; left: 0; top: 1px;
+  display: grid; place-items: center;
+  width: 19px; height: 19px;
+  border: 1px solid var(--rule);
+  border-radius: 50%;
+  background: var(--surface-2);
+  font-size: 10px; font-weight: 650; color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.hg__tip { border-left: 2px solid var(--mark); padding-left: 10px; max-width: 70ch; }
+
+.hg__jobs { display: flex; flex-wrap: wrap; gap: 7px; padding-top: 2px; }
+.hg__job {
+  padding: 6px 11px 7px; text-align: left;
+  border: 1px solid var(--rule); border-radius: 9px;
+  background: var(--surface);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.hg__job:hover { border-color: var(--rule-hard); transform: translateY(-1px); box-shadow: 0 10px 22px -16px rgba(13, 15, 18, 0.3); }
+.hg__job b { display: block; font-size: 12px; font-weight: 600; letter-spacing: -0.01em; }
+.hg__job span { display: block; margin-top: 1px; font-size: 10.5px; color: var(--fg-3); }
+
+/* the FAQ: two quiet columns of one-at-a-time accordions */
+
+.hgfaq { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 44px; }
+.hgfaq details { border-bottom: 1px solid var(--rule-soft); }
+.hgfaq summary {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s4);
+  padding: 13px 2px;
+  cursor: pointer; list-style: none;
+  font-size: 13px; font-weight: 550; letter-spacing: -0.008em;
+  transition: color var(--t-fast) var(--ease);
+}
+.hgfaq summary::-webkit-details-marker { display: none; }
+.hgfaq summary:hover { color: var(--fg-2); }
+.hgfaq summary svg { width: 13px; height: 13px; flex: 0 0 auto; color: var(--fg-3); transition: transform var(--t-fast) var(--ease); }
+.hgfaq details[open] summary svg { transform: rotate(45deg); }
+.hgfaq details > p { margin: 0; padding: 0 2px 15px; font-size: 12.5px; line-height: 1.6; color: var(--fg-2); max-width: 58ch; }
+
+/* the foot links */
+
+.hgfoot { margin: 0; font-size: 12.5px; color: var(--fg-3); }
+.hgfoot button {
+  font: inherit; font-weight: 600; color: var(--fg-2);
+  text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--rule-hard);
+  transition: color var(--t-fast) var(--ease);
+}
+.hgfoot button:hover { color: var(--fg); text-decoration-color: var(--fg); }
+
+/* tighter rhythm for the guide page */
+.app2 .phead { margin-bottom: 46px; }
+.app2 .band { margin-bottom: 72px; }
+
+@media (max-width: 900px) {
+  .hgm { grid-template-columns: minmax(0, 1fr); }
+  .hgm__list { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--rule-soft); }
+  .hgm__row { flex: 0 0 auto; }
+  .hgm__who em { display: none; }
+  .hgm__head { flex-direction: column; }
+  .hgfaq { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---------- the hero (Home) ---------- */
+
+/* Copy on the left, the staff afloat on the right. The choreography: the two
+   headline lines rise out of their own clip, the marker underline draws,
+   the three steps land one by one, and on the stage a marigold ring passes
+   from specialist to specialist for as long as the page is open. */
+
+.hero {
+  display: grid; grid-template-columns: minmax(0, 1fr) 400px;
+  align-items: center; gap: 48px;
+  margin-bottom: 46px;
+}
+.hero__copy { min-width: 0; }
+
+.hero__line { display: block; overflow: hidden; padding-bottom: 0.09em; margin-bottom: -0.09em; }
+.hero__line > span {
+  display: inline-block;
+  transform: translateY(115%);
+  animation: hero-rise 700ms var(--ease) both;
+}
+.hero__line:nth-child(1) > span { animation-delay: 80ms; }
+.hero__line:nth-child(2) > span { animation-delay: 220ms; }
+@keyframes hero-rise { to { transform: none; } }
+
+/* The marker underline waits for its line to land before it draws. */
+.app2 .hero .statement b::before { animation-delay: 950ms; }
+
+/* The three steps land after the headline, left to right; each rule between
+   them draws itself. */
+.hero .hgw > span { opacity: 0; animation: hero-step 460ms var(--ease) both; }
+.hero .hgw > span:nth-of-type(1) { animation-delay: 700ms; }
+.hero .hgw > span:nth-of-type(2) { animation-delay: 900ms; }
+.hero .hgw > span:nth-of-type(3) { animation-delay: 1100ms; }
+.hero .hgw > i { transform: scaleX(0); transform-origin: left; animation: hero-rule 380ms var(--ease) both; }
+.hero .hgw > i:nth-of-type(1) { animation-delay: 860ms; }
+.hero .hgw > i:nth-of-type(2) { animation-delay: 1060ms; }
+@keyframes hero-step { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes hero-rule { to { transform: none; } }
+
+/* the stage: the cosmos — AI at the centre, the staff in orbit. Drawn
+   fresh for the revamp; it shares no component with the old console. Each
+   orbit spins +360° per lap while the satellite inside spins −360° on the
+   same clock, so every label stays upright the whole way round. */
+
+.hero__stage { display: flex; justify-content: flex-end; }
+
+.cosmos {
+  position: relative;
+  width: 408px; height: 384px;
+  margin-right: 8px;
+}
+
+/* the warm breath behind the system */
+.cosmos::before {
+  content: "";
+  position: absolute; left: 50%; top: 50%;
+  width: 330px; height: 330px;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(closest-side, rgba(255, 216, 77, 0.055), transparent 72%);
+  animation: cosmos-breathe 6.5s ease-in-out infinite alternate;
+}
+@keyframes cosmos-breathe {
+  from { transform: translate(-50%, -50%) scale(0.94); opacity: 0.75; }
+  to { transform: translate(-50%, -50%) scale(1.05); opacity: 1; }
+}
+
+/* the orbits: three hairlines on the paper */
+.cosmos__ring {
+  position: absolute; left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  border: 1px solid color-mix(in srgb, var(--fg) 11%, transparent);
+  border-radius: 50%;
+  animation: ring-in 800ms var(--ease) backwards;
+}
+.cosmos__ring--1 { width: 150px; height: 150px; animation-delay: 150ms; }
+.cosmos__ring--2 { width: 262px; height: 262px; opacity: 0.8; animation-delay: 280ms; }
+.cosmos__ring--3 { width: 372px; height: 372px; opacity: 0.6; animation-delay: 410ms; }
+@keyframes ring-in { from { opacity: 0; scale: 0.86; } }
+
+/* the core */
+.cosmos__core {
+  position: absolute; left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  display: grid; place-items: center; gap: 1px;
+  width: 86px; height: 86px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 28%, #818CF8, var(--mark) 62%, #4338CA);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 0 0 6px color-mix(in srgb, var(--mark) 10%, transparent),
+    0 14px 32px -16px rgba(79, 70, 229, 0.5);
+  animation: core-in 700ms var(--ease) backwards, core-breathe 5s ease-in-out 1s infinite alternate;
+}
+.cosmos__core b { font-size: 19px; font-weight: 750; letter-spacing: -0.02em; color: var(--mark-ink); line-height: 1; }
+.cosmos__core em { margin-right: -0.22em; }
+.cosmos__core em {
+  font-style: normal; font-size: 6.5px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: color-mix(in srgb, var(--mark-ink) 72%, transparent);
+}
+@keyframes core-in { from { opacity: 0; transform: translate(-50%, -50%) scale(0.6); } }
+@keyframes core-breathe {
+  from { box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 0 0 6px color-mix(in srgb, var(--mark) 10%, transparent), 0 14px 32px -16px rgba(79,70,229,.5); }
+  to { box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 0 0 9px color-mix(in srgb, var(--mark) 7%, transparent), 0 16px 38px -16px rgba(79,70,229,.6); }
+}
+
+/* an orbit: a spinning square the size of its ring; the satellite rides its
+   top edge */
+.cosmos__orbit {
+  position: absolute; left: 50%; top: 50%;
+  translate: -50% -50%;
+  transform: rotate(var(--a, 0deg));
+  animation: cosmos-spin var(--d, 60s) linear infinite;
+}
+@keyframes cosmos-spin {
+  from { transform: rotate(var(--a, 0deg)); }
+  to { transform: rotate(calc(var(--a, 0deg) + 360deg)); }
+}
+
+.cosmos__sat {
+  position: absolute; left: 50%; top: 0;
+  translate: -50% -50%;
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 5px 12px 5px 8px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(6px);
+  border: 1px solid color-mix(in srgb, var(--fg) 11%, transparent);
+  border-radius: var(--r-pill);
+  font-size: 11px; font-weight: 570; letter-spacing: -0.005em; color: var(--fg);
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(13, 15, 18, 0.06), 0 8px 20px -14px rgba(13, 15, 18, 0.35);
+  transform: rotate(calc(-1 * var(--a, 0deg)));
+  animation: cosmos-counter var(--d, 60s) linear infinite, sat-in 520ms var(--ease) backwards;
+  animation-delay: 0s, var(--delay, 0s);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+@keyframes cosmos-counter {
+  from { transform: rotate(calc(-1 * var(--a, 0deg))); }
+  to { transform: rotate(calc(-1 * var(--a, 0deg) - 360deg)); }
+}
+@keyframes sat-in { from { opacity: 0; } }
+
+.cosmos__sat i {
+  display: grid; place-items: center;
+  width: 18px; height: 18px; flex: 0 0 auto;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ac, var(--fg)) 12%, transparent);
+  color: var(--ac, var(--fg));
+  transition: background var(--t-fast) var(--ease);
+}
+.cosmos__sat i svg { width: 11.5px; height: 11.5px; }
+.cosmos__sat:hover {
+  border-color: color-mix(in srgb, var(--ac, var(--mark)) 50%, transparent);
+  box-shadow: 0 1px 2px rgba(13, 15, 18, 0.06), 0 10px 26px -14px rgba(13, 15, 18, 0.4), 0 0 0 4px color-mix(in srgb, var(--ac, var(--mark)) 16%, transparent);
+}
+.cosmos__sat:hover i { background: color-mix(in srgb, var(--ac, var(--fg)) 18%, transparent); }
+
+/* Reaching in pauses the sky: a still target is a courteous one. */
+.cosmos:hover .cosmos__orbit, .cosmos:hover .cosmos__sat { animation-play-state: paused; }
+
+/* the signal: one marigold point running the middle ring, retrograde */
+.cosmos__orbit--spark {
+  width: 262px; height: 262px;
+  --a: 0deg;
+  animation: cosmos-spin-back 21s linear infinite;
+}
+@keyframes cosmos-spin-back { from { transform: rotate(360deg); } to { transform: rotate(0deg); } }
+.cosmos__spark {
+  position: absolute; left: 50%; top: 0;
+  translate: -50% -50%;
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: var(--mark);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mark) 30%, transparent), 0 0 14px 2px rgba(99, 102, 241, 0.7);
+}
+
+/* The rest of the page follows the hero in, band by band. */
+.app2 .band { animation: rise 560ms var(--ease) both; }
+.app2 .view .band:nth-of-type(1) { animation-delay: 320ms; }
+.app2 .view .band:nth-of-type(2) { animation-delay: 460ms; }
+.app2 .view .band:nth-of-type(3) { animation-delay: 600ms; }
+
+/* Every movement above is decoration; none of it survives a request for
+   less motion. Elements land in their settled state. */
+@media (prefers-reduced-motion: reduce) {
+  .hero__line > span, .hero .hgw > span, .hero .hgw > i, .app2 .band {
+    animation: none;
+    transform: none;
+    opacity: 1;
+  }
+  .cosmos, .cosmos *, .cosmos::before { animation: none !important; }
+  .cosmos__orbit--spark { display: none; }
+}
+
+@media (max-width: 1000px) {
+  .hero { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .hero__stage { display: none; }
+}
+
+/* ---------- avatars ---------- */
+
+/* The face itself: a curated gradient, a quiet pattern, the wearer's
+   initials. Rendered wherever the person appears. */
+.uav {
+  position: relative;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  overflow: hidden;
+  font-weight: 800; letter-spacing: 0.04em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), inset 0 0 0 1px rgba(13, 15, 18, 0.1);
+  flex: 0 0 auto;
+}
+.uav img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+/* The header button is now just the face with a hover ring. */
+.tnav__av {
+  display: grid; place-items: center;
+  width: 35px; height: 35px; padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+}
+.tnav__av:hover, .tnav__av.is-open {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--fg) 12%, transparent);
+}
+
+/* the studio */
+
+.avd {
+  position: fixed; inset: 0; z-index: 90;
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+  background: color-mix(in srgb, var(--fg) 30%, transparent);
+  backdrop-filter: blur(6px);
+  animation: avd-fade var(--t-fast) var(--ease) both;
+}
+@keyframes avd-fade { from { opacity: 0; } }
+
+.avd__card {
+  width: 400px; max-width: calc(100vw - 40px);
+  background: var(--surface);
+  border: 1px solid var(--rule-soft);
+  border-radius: 18px;
+  box-shadow: var(--shadow-float);
+  padding: 20px 22px 18px;
+  display: grid; gap: 12px;
+  animation: avd-pop var(--t) var(--ease) both;
+}
+@keyframes avd-pop { from { opacity: 0; transform: translateY(10px) scale(0.98); } }
+
+.avd__head b { font-size: 15px; font-weight: 650; letter-spacing: -0.015em; }
+.avd__head p { margin: 3px 0 0; font-size: 12px; color: var(--fg-3); }
+
+.avd__preview { display: grid; place-items: center; padding: 10px 0 4px; }
+
+.avd__label {
+  margin: 4px 0 0;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--fg-3);
+}
+
+.avd__swatches { display: flex; gap: 9px; flex-wrap: wrap; }
+.avd__swatches button {
+  width: 30px; height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(13, 15, 18, 0.12);
+  transition: transform var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+.avd__swatches button:hover { transform: scale(1.1); }
+.avd__swatches button.is-on { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--fg); }
+
+.avd__pats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.avd__pats button {
+  display: grid; justify-items: center; gap: 6px;
+  padding: 10px 6px 8px;
+  border: 1px solid var(--rule); border-radius: 12px;
+  font-size: 10.5px; font-weight: 600; color: var(--fg-2);
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.avd__pats button:hover { border-color: var(--rule-hard); }
+.avd__pats button.is-on { border-color: var(--fg); color: var(--fg); background: var(--surface-2); }
+
+.avd__row { display: flex; align-items: baseline; justify-content: space-between; }
+.avd__shuffle {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11px; font-weight: 600; color: var(--fg-2);
+  transition: color var(--t-fast) var(--ease);
+}
+.avd__shuffle svg { width: 12px; height: 12px; }
+.avd__shuffle:hover { color: var(--fg); }
+
+.avd__grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.avd__grid button {
+  display: grid; place-items: center;
+  padding: 3px;
+  border: 1px solid transparent; border-radius: 50%;
+  transition: border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.avd__grid button:hover { transform: scale(1.07); }
+.avd__grid button.is-on { border-color: var(--fg); box-shadow: 0 0 0 1px var(--fg) inset; }
+
+.avd__acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .avd, .avd__card { animation: none; }
+}
+
+/* ---------- the panel vocabulary, re-set on the new paper ----------
+   The old system drew every list as a ledger: a hard top rule, rows cut by
+   lines, ink numerals. On the dotted white paper the same bones read better
+   as contained cards — soft hairlines, quiet radius, lift on hover — so the
+   primitives every panel shares (specs, hooks, issue rows, the run ledger,
+   tables, facets, assets) are re-dressed here, markup untouched. */
+
+/* filter chips */
+.app2 .facets { gap: 7px; margin-bottom: var(--s4); }
+.app2 .facet {
+  min-height: 31px; padding: 0 13px;
+  border: 1px solid var(--rule); border-radius: var(--r-pill);
+  background: var(--surface);
+  font-size: 12.5px; font-weight: 550;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.app2 .facet:hover { border-color: var(--rule-hard); color: var(--fg); }
+.app2 .facet.is-on { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+
+/* the search field reads as the control it is */
+.app2 .find {
+  min-height: 34px; padding: 0 13px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+}
+.app2 .find:focus-within { background: var(--surface); border-color: var(--fg); }
+
+/* tags become quiet pills */
+.app2 .tag {
+  padding: 2px 9px;
+  border: 1px solid var(--rule-soft); border-radius: var(--r-pill);
+  background: var(--surface-2);
+  font-weight: 600;
+}
+
+/* the specialists' roster (Agents): each spec is a card now */
+.app2 .roster { border-top: 0; display: grid; gap: 12px; }
+.app2 .spec {
+  border: 1px solid var(--rule); border-bottom-color: var(--rule);
+  border-radius: 14px;
+  background: var(--surface);
+  padding: 18px;
+  box-shadow: 0 1px 2px rgba(13, 15, 18, 0.04);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+.app2 .spec:hover {
+  border-color: var(--rule-hard);
+  box-shadow: 0 1px 2px rgba(13, 15, 18, 0.04), 0 18px 40px -30px rgba(13, 15, 18, 0.35);
+}
+.app2 .spec__runs b { font-weight: 650; letter-spacing: -0.03em; }
+
+/* ---------- the staff shelf (Agents) ---------- */
+
+/* Every specialist owns a hue. `--ac` is the deep cut for white surfaces
+   (the Home list, the cosmos pills); `--acb` is the bright cut that reads
+   on ink — the staff cards are always dark, whatever the theme. In dark
+   theme the two meet: --ac takes the bright value everywhere. */
+[data-a="a1"] { --ac: #6D28D9; --acb: #A78BFA; }
+[data-a="a2"] { --ac: #1D4ED8; --acb: #60A5FA; }
+[data-a="a6"] { --ac: #0F766E; --acb: #2DD4BF; }
+[data-a="a9"] { --ac: #BE185D; --acb: #F472B6; }
+[data-a="a10"] { --ac: #4338CA; --acb: #818CF8; }
+[data-a="a12"] { --ac: #047857; --acb: #34D399; }
+[data-theme="dark"] [data-a] { --ac: var(--acb); }
+
+.acards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  /* the hueless fallback lives on the shelf, not the card: a card's own
+     [data-a] hue must win, and at equal specificity the later rule would. */
+  --ac: #646D79;
+  --acb: #9AA3AF;
+}
+
+/* The card wears the theme — white on the light paper, ink in dark — and the
+   agent's hue stays what makes it a character: a soft aurora in the corner,
+   a lit chip, a thread of colour along the top edge. */
+.acard {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 22px 22px 20px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  box-shadow: 0 1px 2px rgba(13, 15, 18, 0.04);
+  transition: transform var(--t) var(--ease), box-shadow var(--t) var(--ease), border-color var(--t) var(--ease);
+  animation: rise 520ms var(--ease) backwards;
+}
+.acards .acard:nth-child(1) { animation-delay: 40ms; }
+.acards .acard:nth-child(2) { animation-delay: 110ms; }
+.acards .acard:nth-child(3) { animation-delay: 180ms; }
+.acards .acard:nth-child(4) { animation-delay: 250ms; }
+.acards .acard:nth-child(5) { animation-delay: 320ms; }
+.acards .acard:nth-child(6) { animation-delay: 390ms; }
+.acard > * { position: relative; z-index: 1; }
+/* a thread of the hue along the top edge, the way light catches glass */
+.acard::before {
+  content: "";
+  position: absolute; left: 10%; right: 10%; top: 0; height: 1px;
+  z-index: 2;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ac) 55%, transparent), transparent);
+}
+
+/* the aurora: two soft fields of the agent's own light behind the glass */
+.acard__aur {
+  position: absolute; inset: 0; z-index: 0;
+  background:
+    radial-gradient(64% 58% at 84% -12%, color-mix(in srgb, var(--ac) 11%, transparent), transparent 70%),
+    radial-gradient(46% 46% at -8% 114%, color-mix(in srgb, var(--ac) 5%, transparent), transparent 72%);
+  opacity: 0.85;
+  transition: opacity 0.5s var(--ease), transform 1.1s var(--ease);
+}
+.acard:hover .acard__aur { opacity: 1; transform: scale(1.14) rotate(2deg); }
+.acard:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--ac) 35%, var(--rule));
+  box-shadow:
+    0 1px 2px rgba(13, 15, 18, 0.04),
+    0 26px 48px -32px color-mix(in srgb, var(--ac) 40%, rgba(13, 15, 18, 0.35));
+}
+
+.acard__ic {
+  display: grid; place-items: center;
+  width: 42px; height: 42px;
+  border-radius: 13px;
+  margin-bottom: 8px;
+  background: color-mix(in srgb, var(--ac) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ac) 26%, transparent);
+  color: var(--ac);
+  box-shadow: 0 6px 18px -12px color-mix(in srgb, var(--ac) 50%, transparent);
+  transition: transform var(--t-fast) var(--ease);
+}
+.acard__ic svg { width: 20px; height: 20px; }
+.acard:hover .acard__ic { transform: scale(1.06) rotate(-4deg); }
+
+.acard__role {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 9.5px; font-weight: 700;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--ac);
+}
+.acard__role i {
+  width: 5px; height: 5px; border-radius: 50%;
+  background: var(--ac);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--ac) 70%, transparent);
+}
+
+.acard h3 {
+  margin: 0;
+  font-size: 16px; font-weight: 650; letter-spacing: -0.018em;
+  color: var(--fg);
+}
+.acard p {
+  margin: 0 0 2px; flex: 1;
+  font-size: 12.5px; line-height: 1.55;
+  color: var(--fg-2);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+
+.acard__go {
+  display: inline-flex; align-items: center; gap: 5px;
+  margin-top: 10px;
+  padding: 9px 14px 9px 16px;
+  border: 0; border-radius: var(--r-pill);
+  background: var(--fg); color: var(--bg);
+  font-size: 12.5px; font-weight: 650; letter-spacing: -0.005em;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+.acard__go svg { width: 13px; height: 13px; transition: transform var(--t-fast) var(--ease); }
+.acard__go:hover {
+  transform: translateY(-1px);
+  background: var(--ac); color: #FFFFFF;
+  box-shadow: 0 10px 26px -10px color-mix(in srgb, var(--ac) 70%, transparent);
+}
+.acard__go:hover svg { transform: translateX(2px); }
+/* dark flips the hue bright, so the hover label flips to ink */
+[data-theme="dark"] .acard__go:hover { color: #0D0F12; }
+
+/* the five that are only promised: one quiet line each, not a second grid */
+.asoon { display: grid; }
+.asoon__row {
+  display: grid;
+  grid-template-columns: auto minmax(130px, 190px) 1fr auto;
+  align-items: center; gap: 14px;
+  padding: 11px 4px;
+  border-bottom: 1px solid var(--rule-soft);
+}
+.asoon__row:last-child { border-bottom: 0; }
+.asoon__ic {
+  display: grid; place-items: center;
+  width: 30px; height: 30px; border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--rule);
+  color: var(--fg-3);
+}
+.asoon__ic svg { width: 15px; height: 15px; }
+.asoon__row b { font-size: 12.5px; font-weight: 600; color: var(--fg-2); }
+.asoon__row > span:not(.asoon__ic) {
+  font-size: 12px; color: var(--fg-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.asoon__row em {
+  font-style: normal; font-size: 10.5px; font-weight: 650; letter-spacing: 0.02em;
+  color: var(--fg-3);
+  padding: 3px 10px;
+  border: 1px dashed var(--rule-hard); border-radius: var(--r-pill);
+}
+
+/* the same identity on the Home module: the list rows and the manual head */
+.hgm__ic {
+  display: grid; place-items: center;
+  width: 32px; height: 32px; flex: 0 0 auto;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ac, var(--fg-3)) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ac, var(--fg-3)) 24%, transparent);
+  color: var(--ac, var(--fg-3));
+}
+.hgm__ic svg { width: 16px; height: 16px; }
+.hgm__badge {
+  display: grid; place-items: center;
+  width: 42px; height: 42px; flex: 0 0 auto;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--ac, var(--fg-3)) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ac, var(--fg-3)) 26%, transparent);
+  color: var(--ac, var(--fg-3));
+}
+.hgm__badge svg { width: 20px; height: 20px; }
+.app2 .hgm__id { flex: 1; }
+
+@media (max-width: 1100px) {
+  .acards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  .acards { grid-template-columns: 1fr; }
+  .asoon__row { grid-template-columns: auto 1fr auto; }
+  .asoon__row > span:not(.asoon__ic) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .acard { animation: none; }
+  .acard__aur, .acard:hover .acard__aur { transition: none; transform: none; }
+}
+
+/* integrations & schedule: each hook is a card */
+.app2 .hooks { border-top: 0; display: grid; gap: 10px; }
+.app2 .hook {
+  border: 1px solid var(--rule); border-bottom-color: var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 14px 16px;
+  box-shadow: 0 1px 2px rgba(13, 15, 18, 0.04);
+}
+.app2 .hook__g { border-radius: 10px; border-color: var(--rule); }
+
+/* issue rows become cards; the bang becomes a badge */
+.app2 .prio { gap: 10px; }
+.app2 .prio__i {
+  border: 1px solid var(--rule); border-bottom-color: var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 13px 15px;
+  box-shadow: 0 1px 2px rgba(13, 15, 18, 0.04);
+}
+.app2 .prio__i.is-bad { border-left: 3px solid var(--gap); padding-left: 13px; }
+.app2 .prio__n { width: 21px; height: 21px; border-radius: 50%; }
+.app2 .prio__i > button {
+  padding: 5px 13px;
+  border: 1px solid var(--rule); border-radius: var(--r-pill);
+  background: var(--surface);
+  text-decoration: none;
+  font-weight: 600; font-size: 12px;
+  transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.app2 .prio__i > button:hover { border-color: var(--fg); color: var(--fg); }
+
+/* the run ledger becomes one contained card */
+.app2 .rledger {
+  border: 1px solid var(--rule); border-top: 1px solid var(--rule);
+  border-radius: 14px;
+  background: var(--surface);
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(13, 15, 18, 0.04);
+}
+.app2 .rday { padding-left: 16px; padding-right: 16px; background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
+.app2 .rrow__btn { padding-left: 14px; padding-right: 14px; }
+.app2 .rrow:last-child { border-bottom: 0; }
+
+/* the runs table: its wrapper is the card */
+.app2 .tw {
+  border: 1px solid var(--rule); border-radius: 14px;
+  background: var(--surface);
+  padding-bottom: 0; margin-top: var(--s4);
+  box-shadow: 0 1px 2px rgba(13, 15, 18, 0.04);
+}
+.app2 .rt thead th { padding-top: 12px; }
+.app2 .rt thead th:first-child, .app2 .rt tbody td:first-child { padding-left: 16px; }
+.app2 .rt thead th:last-child, .app2 .rt tbody td:last-child { padding-right: 16px; }
+.app2 .rt tbody tr:last-child td { border-bottom: 0; }
+.app2 .rt tbody tr:hover td { background: color-mix(in srgb, var(--fg) 3%, transparent); }
+
+/* plain tables (Admin) breathe the same air */
+.app2 .tbl th { border-bottom-color: var(--rule); font-weight: 650; letter-spacing: 0.1em; color: var(--fg-3); }
+.app2 .tbl td { border-bottom-color: var(--rule-soft); }
+.app2 .tbl tbody tr:hover td { background: color-mix(in srgb, var(--fg) 3%, transparent); }
+
+/* settings / models / admin rows */
+.app2 .rows { border-top: 0; }
+.app2 .srow { border-bottom-color: var(--rule-soft); padding: 14px 2px; }
+
+/* the library's shelves */
+.app2 .assets { gap: 14px; }
+.app2 .asset {
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(13, 15, 18, 0.04);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.app2 .asset:hover {
+  border-color: var(--rule-hard);
+  transform: translateY(-1px);
+  box-shadow: 0 14px 30px -20px rgba(13, 15, 18, 0.3);
+}
+
+/* the 44px stamp tiles soften with everything else */
+.app2 .tile { border-radius: 10px; }
+
+/* fields */
+.app2 .sel, .app2 .inp, .app2 textarea {
+  border-radius: 10px;
+  border-color: var(--rule);
+  background: var(--surface);
+}
+.app2 .sel:focus-visible, .app2 .inp:focus-visible, .app2 textarea:focus-visible {
+  border-color: var(--fg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--fg) 10%, transparent);
+  outline: none;
+}
+
+/* the three states */
+.app2 .empty {
+  border: 1px dashed var(--rule-hard); border-radius: 14px;
+  background: color-mix(in srgb, var(--surface-2) 40%, transparent);
+}
+.app2 .oops { border-radius: 14px; }
+.app2 .blank { border-radius: 14px; }
+
+.app2 .soon-note { color: var(--fg-3); }
+
+/* ---------- the work bar (workspaces on the one shell) ---------- */
+
+/* Positioned and lifted: the glass below (every card has a backdrop filter,
+   so each is its own stacking context, later in the page) would otherwise
+   paint over the subject picker's open menu. Still under the sticky top nav,
+   which stacks a level up. */
+.wbar {
+  position: relative; z-index: 30;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px;
+  margin-bottom: 26px;
+  padding: 10px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(13, 15, 18, 0.04);
+}
+
+.wbar__back {
+  display: inline-flex; align-items: center; gap: 5px;
+  min-height: 30px; padding: 0 11px 0 7px;
+  border: 1px solid var(--rule); border-radius: var(--r-pill);
+  font-size: 12px; font-weight: 600; color: var(--fg-2);
+  transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.wbar__back svg { width: 13px; height: 13px; transform: scaleX(-1); }
+.wbar__back:hover { border-color: var(--fg); color: var(--fg); }
+
+.wbar__id { display: inline-flex; align-items: center; gap: 9px; min-width: 0; padding-right: 6px; }
+.wbar__id b { font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em; }
+.wbar__id em { font-style: normal; font-size: 11.5px; color: var(--fg-3); white-space: nowrap; }
+
+.wbar__subjects { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.wbar__subject span { white-space: nowrap; }
+.wbar__subject {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 28px; padding: 0 10px 0 5px;
+  border: 1px solid transparent; border-radius: var(--r-pill);
+  font-size: 12px; font-weight: 550; color: var(--fg-2);
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.wbar__subject u, .wbar__picker u, .wbar__opt u {
+  text-decoration: none;
+  display: grid; place-items: center; flex: 0 0 auto;
+  width: 20px; height: 20px;
+  border-radius: 6px;
+  background: var(--surface-2); border: 1px solid var(--rule);
+  font-size: 9px; font-weight: 800; letter-spacing: 0.04em;
+}
+.wbar__subject:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.wbar__subject.is-on { border-color: color-mix(in srgb, var(--fg) 10%, transparent); background: var(--surface); color: var(--fg); box-shadow: 0 1px 2px rgba(13,15,18,.05); }
+.wbar__go { width: 7px; height: 7px; border-radius: 50%; background: var(--live); }
+
+.wbar__sections { display: inline-flex; align-items: center; gap: 2px; flex-wrap: wrap; margin-left: auto; }
+.wbar__sec {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 30px; padding: 0 11px;
+  border-radius: var(--r-pill);
+  font-size: 12.5px; font-weight: 550; color: var(--fg-2);
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.wbar__sec svg { width: 14px; height: 14px; }
+.wbar__sec:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.wbar__sec.is-on { background: var(--fg); color: var(--bg); }
+.wbar__sec u { text-decoration: none; font-size: 10px; font-variant-numeric: tabular-nums; opacity: 0.7; }
+
+/* The subject picker: past five subjects, one button instead of a chip row.
+   Same badge as a chip (above), the top nav's menu surface and caret. */
+.wbar__pick { position: relative; min-width: 0; }
+.wbar__picker {
+  display: inline-flex; align-items: center; gap: 7px;
+  max-width: 300px; min-height: 30px; padding: 0 9px 0 11px;
+  border: 1px solid var(--rule); border-radius: var(--r-pill);
+  background: var(--surface);
+  font-size: 12.5px; font-weight: 550; color: var(--fg);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+.wbar__picker:hover, .wbar__picker.is-open { border-color: var(--rule-hard); }
+.wbar__picker.is-open { box-shadow: 0 0 0 3px color-mix(in srgb, var(--fg) 6%, transparent); }
+.wbar__picker em { font-style: normal; font-weight: 500; color: var(--fg-3); }
+.wbar__picker > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.wbar__picker.is-open .tnav__caret svg { transform: rotate(-90deg); }
+
+/* Solid, unlike the nav's: inside the bar's own glass a second backdrop blur
+   can only see the bar, so the page under the menu would read through. */
+.wbar__menu {
+  top: calc(100% + 8px); left: 0;
+  background: var(--surface);
+  width: min(340px, calc(100vw - 32px)); min-width: 0;
+  padding: 6px; gap: 6px;
+}
+.wbar__find {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 36px; padding: 0 10px;
+  border: 1px solid var(--rule); border-radius: 10px;
+  background: var(--surface);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+.wbar__find:focus-within { border-color: var(--fg); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fg) 10%, transparent); }
+.wbar__find svg { width: 15px; height: 15px; flex: 0 0 auto; color: var(--fg-3); }
+.wbar__find input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font-size: 13px; color: var(--fg); }
+.wbar__find input::placeholder { color: var(--fg-3); }
+
+/* `minmax(0, 1fr)`: an auto track grows to the longest nowrap name and pushes
+   the counts out of the menu; this one holds the menu's width and ellipses. */
+.wbar__opts {
+  list-style: none; margin: 0; padding: 0;
+  max-height: min(340px, 52vh); overflow: hidden auto; overscroll-behavior: contain;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px;
+}
+.wbar__opt {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 36px; padding: 0 9px 0 7px;
+  border-radius: 10px;
+  font-size: 13px; font-weight: 500; color: var(--fg);
+  cursor: pointer;
+}
+.wbar__opt.is-active { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.wbar__opt > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wbar__opt.is-on > span { font-weight: 600; }
+.wbar__opt.is-on u { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+.wbar__opt em { font-style: normal; font-size: 11.5px; color: var(--fg-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wbar__tick { display: inline-flex; flex: 0 0 14px; justify-content: center; }
+.wbar__tick svg { width: 14px; height: 14px; color: var(--fg); }
+.wbar__none { margin: 0; padding: 8px 10px 10px; font-size: 12.5px; color: var(--fg-3); }
+
+@media (max-width: 900px) {
+  .wbar__sections { margin-left: 0; }
+  .wbar__id em { display: none; }
+}
+
+/* A phone: the picker takes what the row leaves it and its menu spans the
+   bar, so neither can push past the screen edge. 16px text stops iOS
+   zooming the page when the search box takes focus. */
+@media (max-width: 640px) {
+  .wbar__pick { position: static; flex: 1 1 150px; }
+  .wbar__picker { width: 100%; max-width: none; }
+  .wbar__picker > span { flex: 1; }
+  .wbar__menu { left: 8px; right: 8px; width: auto; }
+  .wbar__find input { font-size: 16px; }
+}
+
+/* ---------- the record as a base grid (Runs) ---------- */
+
+/* The run table drawn the way a base draws it: a full cell grid, a header
+   band with one field-type mark per column, a row-number gutter, states as
+   soft select pills, specialists as their own hue chips, and a records bar
+   along the bottom. The semantics stay a plain sortable <table>. */
+
+/* The grid scrolls inside its own card, on both axes, and is never taller than
+   the window under the sticky top nav (113px with its pill row; 140px leaves
+   air). `overflow: hidden` here clipped every column past the card's right
+   edge with no way to reach it, and an unbounded height would put the
+   sideways scrollbar under two hundred rows. Any non-visible overflow still
+   clips to the 14px corners, which is all `hidden` was doing. */
+.app2 .tw--air {
+  padding-bottom: 0;
+  overflow: auto;
+  max-height: max(320px, calc(100dvh - 140px));
+}
+.app2 .tw--air .rt { border-collapse: separate; border-spacing: 0; }
+
+/* Bounded, the card is the scroll container the header sticks to — the
+   reason `.rt thead th` cannot be sticky on an unbounded `.tw` does not apply.
+   `separate` borders travel with the stuck cell. */
+.app2 .tw--air .rt thead th {
+  position: sticky; top: 0; z-index: 1;
+  height: 38px; padding: 0 12px; vertical-align: middle;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--rule);
+  border-right: 1px solid var(--rule-soft);
+}
+.app2 .tw--air .rt thead th:last-child { border-right: 0; }
+.app2 .tw--air .rt thead th button {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-size: 11.5px; font-weight: 600;
+  letter-spacing: 0; text-transform: none;
+  color: var(--fg-2);
+}
+.app2 .tw--air .rt thead th button svg { width: 13px; height: 13px; color: var(--fg-3); flex: none; }
+.app2 .tw--air .rt thead th[aria-sort]:not([aria-sort="none"]) button svg { color: var(--mark); }
+
+.app2 .tw--air .rt tbody td {
+  height: 40px; padding: 0 12px;
+  border-right: 1px solid var(--rule-soft);
+  border-bottom: 1px solid var(--rule-soft);
+}
+.app2 .tw--air .rt tbody td:last-child { border-right: 0; }
+.app2 .tw--air .rt tbody tr:last-child td { border-bottom: 1px solid var(--rule-soft); }
+.app2 .tw--air .rt tbody tr.rt__r:hover td { background: color-mix(in srgb, var(--fg) 3%, var(--surface)); }
+
+/* the gutter: row numbers, counted in the order on screen */
+.app2 .tw--air .rt .rnum {
+  width: 46px; min-width: 46px;
+  padding: 0;
+  text-align: center;
+  font-size: 10.5px; font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+}
+
+/* the primary field: weightier, with the expand mark earned on hover */
+.app2 .tw--air .rt__open { font-weight: 600; }
+.app2 .tw--air .rt__open svg { opacity: 0; transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease); }
+.app2 .tw--air .rt__r:hover .rt__open svg,
+.app2 .tw--air .rt__r.is-open .rt__open svg { opacity: 1; }
+
+/* states as single-select pills */
+.app2 .tw--air .st {
+  padding: 3px 10px 3px 9px;
+  border-radius: var(--r-pill);
+  font-size: 11.5px; font-weight: 600;
+}
+.app2 .tw--air .st i { width: 5px; height: 5px; }
+.app2 .tw--air .st.done { background: color-mix(in srgb, var(--live) 11%, transparent); color: var(--live); }
+.app2 .tw--air .st.failed { background: color-mix(in srgb, var(--gap) 11%, transparent); color: var(--gap); }
+.app2 .tw--air .st.running { background: color-mix(in srgb, var(--mark) 12%, transparent); color: var(--mark-line); }
+[data-theme="dark"] .app2 .tw--air .st.running { color: var(--mark); }
+.app2 .tw--air .st.queued { background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg-2); }
+
+/* the specialist, wearing its own mark */
+.rt__ai {
+  display: grid; place-items: center;
+  width: 22px; height: 22px; flex: none;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--ac, var(--fg-3)) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ac, var(--fg-3)) 22%, transparent);
+  color: var(--ac, var(--fg-3));
+}
+.rt__ai svg { width: 12.5px; height: 12.5px; }
+
+/* brands as quiet tags */
+.rt__tag {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  font-size: 11.5px; font-weight: 550; color: var(--fg-2);
+}
+
+/* the detail row opens as a sheet inside the grid */
+.app2 .tw--air .rt__d > td {
+  height: auto; padding: 12px 14px;
+  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+  border-right: 0;
+}
+
+/* the records bar */
+.app2 .tw--air .rt tfoot td {
+  height: 36px; padding: 0 14px;
+  background: var(--surface-2);
+  border-top: 0;
+  font-size: 11px; font-weight: 600; color: var(--fg-3);
+}
+
+/* ---------- issues, one clean ledger ---------- */
+
+/* One flat list, most severe first. Each row: the severity's signal in the
+   margin, the title with its priority pill right beside it, the detail in
+   plain words underneath, and the fix on the right. Status colours only —
+   rose for high, amber for medium, quiet ink for low. */
+.issl {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.iss {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 15px 16px;
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(13, 15, 18, 0.04);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+.iss:hover {
+  border-color: var(--rule-hard);
+  box-shadow: 0 1px 2px rgba(13, 15, 18, 0.04), 0 16px 34px -28px rgba(13, 15, 18, 0.35);
+}
+.iss.is-high { border-left: 3px solid var(--gap); padding-left: 14px; }
+
+.iss__sig {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+}
+.iss__sig svg { width: 17px; height: 17px; }
+.iss.is-high .iss__sig { background: color-mix(in srgb, var(--gap) 10%, transparent); color: var(--gap); }
+.iss.is-medium .iss__sig { background: color-mix(in srgb, var(--proxy) 12%, transparent); color: var(--proxy); }
+.iss.is-low .iss__sig { background: color-mix(in srgb, var(--fg) 5%, transparent); color: var(--fg-3); }
+
+.iss__body { min-width: 0; display: grid; gap: 3px; }
+.iss__head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.iss__head b { font-size: 13.5px; font-weight: 650; letter-spacing: -0.01em; color: var(--fg); }
+.iss__body p { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--fg-2); max-width: 86ch; }
+
+/* the priority, said right beside the title */
+.iss__pri {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  padding: 2.5px 9px;
+  border-radius: var(--r-pill);
+}
+.iss__pri.is-high { background: color-mix(in srgb, var(--gap) 11%, transparent); color: var(--gap); }
+.iss__pri.is-medium { background: color-mix(in srgb, var(--proxy) 13%, transparent); color: var(--proxy); }
+.iss__pri.is-low { background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg-2); }
+
+.iss__brand {
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--fg-2);
+}
+
+.iss__go {
+  flex: none;
+  align-self: center;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 13px 7px 15px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-2);
+  white-space: nowrap;
+  transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.iss__go svg { width: 12px; height: 12px; transition: transform var(--t-fast) var(--ease); }
+.iss__go:hover { border-color: var(--fg); color: var(--fg); }
+.iss__go:hover svg { transform: translateX(2px); }
+
+@media (max-width: 680px) {
+  .iss { flex-wrap: wrap; }
+  .iss__go { margin-left: 50px; }
+}

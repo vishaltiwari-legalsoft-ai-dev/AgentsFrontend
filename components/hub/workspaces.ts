@@ -75,13 +75,29 @@ export const WORKSPACES: WorkspaceDef[] = [
     ],
   },
   {
+    // The subject is a brand — its chips are the brand switcher. An open
+    // draft rides the Drafts section as `#/w/blog/<brandId>/<runId>`.
     slug: "blog",
     agentId: "a9",
-    subjectNoun: "draft",
-    subjectPlural: "drafts",
+    subjectNoun: "brand",
+    subjectPlural: "brands",
     sections: [
-      { id: "draft", label: "Draft", icon: "draft" },
-      { id: "research", label: "Research", icon: "research" },
+      { id: "drafts", label: "Drafts", icon: "reports" },
+      { id: "write", label: "Write", icon: "draft" },
+    ],
+  },
+  {
+    // Same shape as the Blog Writer: the subject is a seo_geo brand and an
+    // open draft rides Drafts as `#/w/pr/<brandId>/<runId>`. The brand card
+    // belongs to the brand, so it is a section beside the drafts.
+    slug: "pr",
+    agentId: "a13",
+    subjectNoun: "brand",
+    subjectPlural: "brands",
+    sections: [
+      { id: "drafts", label: "Drafts", icon: "reports" },
+      { id: "write", label: "Write", icon: "draft" },
+      { id: "card", label: "Brand card", icon: "kit" },
     ],
   },
   {

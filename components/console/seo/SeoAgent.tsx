@@ -2,16 +2,24 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  seoAnalyzeSite, seoBrandDetail, seoDeleteBrand, seoOauthDisconnect, seoOauthStart, seoOverview,
+  seoAnalyzeSite, seoBrandDetail, seoDeleteBrand, seoOauthDisconnect, seoOauthStart,
   seoPages, seoPagesRefresh, seoRunBrand, seoSaveBrand, seoSetTodoStatus,
   type SeoBrand, type SeoGa, type SeoGscStatus, type SeoOverview, type SeoPagesDoc, type SeoPlanItem,
-  type SeoRun, type SeoSiteReview, type SeoTodoStatus, type SeoTopic,
+  type SeoRun, type SeoSiteReview, type SeoTodoStatus,
 } from "@/lib/api";
 import type { ToastFn } from "@/components/console/ConsoleApp";
 import { useAuth } from "@/lib/auth";
 import { Icon } from "@/lib/kit-ui";
-import { describeFailure, useLoadSession } from "@/lib/load";
+import { useLoadSession } from "@/lib/load";
 import { AskView, AuditView, BriefsView, CompetitorsView, KeywordsView, UpdatePlanButton } from "./labs";
+import { loadSeoOverview, publishSeoOverview } from "./overview";
+import {
+  gaStory, gscFailure, gscSlot, notShownLine, pctPhrase, plainFailure, plainMessage, plainNotes, plainNotesExcept,
+  readGsc, todoCategoryLabel, todoPage, type NoteContext,
+} from "./seo";
+import {
+  HiddenSuggestions, MissingTopics, PageRow, PlanStrip, ReviewDropped, TodoPages, TopicRow, type SeeFix,
+} from "./rows";
 
 type SeoTool = "ask" | "keywords" | "briefs" | "audit";
 
@@ -47,28 +55,15 @@ function Delta({ now, prev }: { now: number; prev: number }) {
   );
 }
 
-function TrendChip({ trend }: { trend: SeoTopic["trend"] }) {
-  const label = { rising: "Rising", falling: "Cooling", flat: "Steady", new: "New" }[trend];
-  return <span className={`seo-chip seo-chip--trend-${trend}`}>{label}</span>;
-}
-
-function DifficultyChip({ difficulty }: { difficulty: string | null }) {
-  if (!difficulty) return <span className="seo-chip">—</span>;
-  const cls = difficulty === "easy win" ? "easy" : difficulty === "medium" ? "medium" : "hard";
-  return <span className={`seo-chip seo-chip--diff-${cls}`}>{difficulty}</span>;
-}
-
-function DegradedNotes({ notes, domain }: { notes: string[]; domain: string }) {
-  if (!notes.length) return null;
-  const friendly = notes.map((n) =>
-    n.startsWith("Search Console")
-      ? `Search Console access is missing for ${domain} — share the property with the backend service account, then refresh.`
-      : n.startsWith("Serper")
-        ? "Serper key is not set — blog topics are limited to our own search data (no live Google checks)."
-        : n.startsWith("Google Analytics")
-          ? `Google Analytics is not connected for ${domain} — give the backend service account Viewer access to the GA4 property, then refresh.`
-          : n,
-  );
+/** What this run could not reach, as plain sentences — never the exception
+ *  text the backend recorded (`seo.ts`, `plainNotes`). */
+function DegradedNotes({ notes, ctx, except = [] }: {
+  notes: readonly unknown[]; ctx: NoteContext;
+  /** Sentences already shown higher on this screen — said once, there. */
+  except?: readonly string[];
+}) {
+  const friendly = plainNotesExcept(notes, ctx, except);
+  if (!friendly.length) return null;
   return (
     <div className="seo-degraded">
       <Icon name="alert-triangle" size={14} />
@@ -77,8 +72,12 @@ function DegradedNotes({ notes, domain }: { notes: string[]; domain: string }) {
   );
 }
 
-function PagesView({ doc, busy, error, onRefresh }: {
-  doc: SeoPagesDoc | null; busy: boolean; error: string | null; onRefresh: () => void;
+function PagesView({ doc, busy, error, onRefresh, noteCtx, todos, onSeeFix, saidAbove }: {
+  doc: SeoPagesDoc | null; busy: boolean; error: string | null; onRefresh: () => void; noteCtx: NoteContext;
+  /** The run's notes, already shown at the top of the brand screen. */
+  saidAbove: readonly string[];
+  /** The run's Fix list, for the links from advice that moved there. */
+  todos: SeoRun["todos"]; onSeeFix: SeeFix;
 }) {
   if (!doc) {
     return (
@@ -111,53 +110,15 @@ function PagesView({ doc, busy, error, onRefresh }: {
           <Icon name="refresh-cw" size={13} /> Refresh
         </button>
       </div>
-      {doc.notes.length > 0 && (
-        <div className="seo-degraded">
-          <Icon name="alert-triangle" size={14} />
-          <div>{doc.notes.map((n, i) => <div key={i}>{n}</div>)}</div>
-        </div>
-      )}
+      {/* the pages doc forwards the run's Search Console / Analytics failures */}
+      <DegradedNotes notes={doc.notes} ctx={noteCtx} except={saidAbove} />
+      <HiddenSuggestions grounding={doc.grounding} fixItems={doc.fix_items} todos={todos} onSeeFix={onSeeFix} />
       {doc.pages.length === 0 && (
         <div className="seo-empty">No pages found — run the site analysis, then refresh this tab.</div>
       )}
-      {doc.pages.map((p) => (
-        <div key={p.path} className="seo-pages__row">
-          <div className="seo-pages__main">
-            <div className="seo-pages__head">
-              {p.url ? (
-                <a className="seo-pages__path" href={p.url} target="_blank" rel="noreferrer">{p.path}</a>
-              ) : (
-                <span className="seo-pages__path">{p.path}</span>
-              )}
-              <span className="seo-pages__title">{p.title || "No title"}</span>
-            </div>
-            {p.flags.length > 0 && (
-              <div className="seo-pages__flags">
-                {p.flags.map((f) => <span key={f} className="seo-chip seo-chip--sev-medium">{f}</span>)}
-              </div>
-            )}
-            <div className="seo-pages__rec">{p.ai ? "AI: " : "Rule: "}{p.recommendation}</div>
-          </div>
-          <div className="seo-pages__nums">
-            <span>{fmt(p.views)} views</span>
-            <span>{fmt(p.sessions)} sessions</span>
-            <span>{Math.round(p.engagement_rate * 100)}% engaged</span>
-            <span>{fmt(p.clicks)} clicks</span>
-            <span>{fmt(p.impressions)} impressions</span>
-            <span>{p.position != null ? `pos ${p.position}` : "not ranked"}</span>
-            {p.best_query && <span className="seo-pages__query" title={p.best_query}>{p.best_query}</span>}
-          </div>
-        </div>
-      ))}
+      {doc.pages.map((p) => <PageRow key={p.path} p={p} />)}
     </div>
   );
-}
-
-function pctPhrase(now: number, prev: number): string {
-  if (!prev) return "";
-  const d = Math.round(((now - prev) / prev) * 100);
-  if (d === 0) return "steady vs the month before";
-  return d > 0 ? `up ${d}% vs the month before` : `down ${Math.abs(d)}% vs the month before`;
 }
 
 /** The panel speaks first: what happened, in sentences a busy owner can read in 5 seconds. */
@@ -171,21 +132,19 @@ function Story({ run }: { run: SeoRun | null }) {
   }
   const ga = run.ga;
   if (ga) {
-    const lead = ga.key_events.find((e) => e.event === "generate_lead");
-    const organic = ga.channels.find((c) => c.channel === "Organic Search");
-    const organicRank = organic ? ga.channels.filter((c) => c.sessions > organic.sessions).length + 1 : 0;
-    const trend = pctPhrase(ga.totals.sessions, ga.prev_totals.sessions);
+    // People are GA's users — the Visitors figure below; sessions are visits.
+    const st = gaStory(ga);
     return (
       <div className="seo-story">
         <p>
-          <strong>{fmt(ga.totals.sessions)} people</strong> visited your site in the last 28 days
-          {trend ? ` — ${trend}` : ""}.
+          <strong>{fmt(st.count)} {st.unit}</strong> {st.unit === "people" ? "visited your site" : "to your site"} in the last 28 days
+          {st.trend ? ` — ${st.trend}` : ""}.
         </p>
         <p>
-          {lead && <><strong>{fmt(lead.count)}</strong> became leads. </>}
-          {organic && (
-            <>Google search brought <strong>{fmt(organic.sessions)}</strong> of them
-              {organicRank > 0 ? ` — your #${organicRank} traffic source` : ""}.</>
+          {st.leads !== null && <><strong>{fmt(st.leads)}</strong> {st.leads === 1 ? "lead" : "leads"} came in. </>}
+          {st.google && (
+            <>Google search brought <strong>{fmt(st.google.visits)}</strong> visits
+              {st.google.rank > 0 ? ` — your #${st.google.rank} traffic source` : ""}.</>
           )}
         </p>
       </div>
@@ -212,14 +171,19 @@ function Story({ run }: { run: SeoRun | null }) {
   );
 }
 
-/** A quiet, collapsed section: the headline carries the takeaway, the body carries the detail. */
-function Fold({ title, hint, count, defaultOpen = false, children }: {
-  title: string; hint?: string; count?: number; defaultOpen?: boolean; children: ReactNode;
+/** A quiet, collapsed section: the headline carries the takeaway, the body carries the detail.
+ *  `open` + `onToggle` make it controlled — the Fix list opens itself when a
+ *  "See Fix list #n" link points into it. */
+function Fold({ title, hint, count, defaultOpen = false, open: controlled, onToggle, children }: {
+  title: string; hint?: string; count?: number; defaultOpen?: boolean;
+  open?: boolean; onToggle?: (open: boolean) => void; children: ReactNode;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [own, setOwn] = useState(defaultOpen);
+  const open = controlled ?? own;
+  const toggle = () => (onToggle ? onToggle(!open) : setOwn((v) => !v));
   return (
     <div className="seo-fold">
-      <button className="seo-fold__head" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+      <button className="seo-fold__head" onClick={toggle} aria-expanded={open}>
         <Icon name={open ? "chevron-down" : "chevron-right"} size={14} />
         <span className="seo-fold__title">{title}</span>
         {count != null && count > 0 && <span className="seo-fold__count">{fmt(count)}</span>}
@@ -328,7 +292,7 @@ function AddBrandForm({ onSaved, onToast }: { onSaved: () => void; onToast: Toas
       setName(""); setDomain(""); setSeeds("");
       onSaved();
     } catch (e) {
-      onToast(describeFailure(e, "Could not save brand"), "error");
+      onToast(plainFailure(e, "Could not save brand"), "error");
     } finally {
       setBusy(false);
     }
@@ -357,7 +321,20 @@ function AddBrandForm({ onSaved, onToast }: { onSaved: () => void; onToast: Toas
   );
 }
 
-export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => void }) {
+export function SeoAgent({ onToast, onBack, focusBrand, onFocused, onBrandChange }: {
+  onToast: ToastFn;
+  onBack: () => void;
+  /** A brand to open on arrival — set by the workspace when Google sends the
+   *  reader back from Connect Search Console, or when the dashboard sends
+   *  them here for one brand, so they land on it rather than the list. */
+  focusBrand?: string;
+  /** Called once `focusBrand` is being opened, so the workspace can let go of
+   *  it and a later visit to the console starts at the brand list again. */
+  onFocused?: () => void;
+  /** The brand the console is opening or showing — null for the list — so
+   *  the workspace's header and brand switcher follow it. */
+  onBrandChange?: (id: string | null) => void;
+}) {
   const { user } = useAuth();
   const [overview, setOverview] = useState<SeoOverview | null>(null);
   const [brand, setBrand] = useState<SeoBrand | null>(null);
@@ -375,21 +352,31 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
   const [busy, setBusy] = useState(false);
   const [showAllTodos, setShowAllTodos] = useState(false);
   const [showAvoided, setShowAvoided] = useState(false);
+  /** Set from the click until the browser leaves for Google. */
+  const [connecting, setConnecting] = useState(false);
+  /** The Fix list's fold, and the item a "See Fix list #n" link points at. */
+  const [fixOpen, setFixOpen] = useState(false);
+  const [fixFocus, setFixFocus] = useState<string | null>(null);
+  /** The Blog plan's fold, and the topic an "In your blog plan as #n" opened. */
+  const [planOpen, setPlanOpen] = useState(false);
+  const [topicFocus, setTopicFocus] = useState<number | null>(null);
 
   const session = useLoadSession();
 
-  const refreshOverview = useCallback(async () => {
+  /** `fresh` after a write that changes the brands; the first read joins the
+   *  workspace's, so a page load asks the backend once (`overview.ts`). */
+  const refreshOverview = useCallback(async (fresh = true) => {
     const attempt = session.begin("overview");
     try {
-      const next = await seoOverview();
+      const next = await loadSeoOverview({ signal: attempt.signal, fresh });
       if (attempt.current()) setOverview(next);
     } catch (e) {
       const message = attempt.failure(e, "Couldn't load the SEO overview");
-      if (message) onToast(message, "error");
+      if (message) onToast(plainMessage(message, "Couldn't load the SEO overview"), "error");
     }
   }, [onToast, session]);
 
-  useEffect(() => { void refreshOverview(); }, [refreshOverview]);
+  useEffect(() => { void refreshOverview(false); }, [refreshOverview]);
 
   /** The brand actually on screen. A ref, not the `brand` state: these handlers
    *  resume after an await and their captured `brand` is whatever it was when
@@ -402,9 +389,53 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
    *  panel below B's name is A's data. This was one of only three modules that
    *  got that right by hand; the slot is the same discipline, minus the
    *  `RequestSequence` ref and the unmount cleanup it needed. */
+  /** Open the Fix list at one item: past the top ten if it must, scrolled
+   *  into view, focused for the keyboard, and briefly highlighted. */
+  const seeFix = useCallback<SeeFix>((todoId) => {
+    const at = run?.todos.findIndex((t) => t.id === todoId) ?? -1;
+    if (at < 0) return;
+    setFixOpen(true);
+    if (at >= 10) setShowAllTodos(true);
+    setFixFocus(todoId);
+  }, [run]);
+  useEffect(() => {
+    if (!fixFocus) return;
+    const frame = requestAnimationFrame(() => {
+      const el = document.getElementById(`seo-fix-${fixFocus}`);
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      el?.focus({ preventScroll: true });
+    });
+    const done = setTimeout(() => setFixFocus(null), 2400);
+    return () => { cancelAnimationFrame(frame); clearTimeout(done); };
+  }, [fixFocus]);
+
+  /** Open the Blog plan at topic #n (its place in the list shown). */
+  const seeTopic = useCallback((n: number) => {
+    setPlanOpen(true);
+    setTopicFocus(n);
+  }, []);
+  useEffect(() => {
+    if (topicFocus === null) return;
+    const frame = requestAnimationFrame(() => {
+      const el = document.getElementById(`seo-topic-${topicFocus}`);
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      el?.focus({ preventScroll: true });
+    });
+    const done = setTimeout(() => setTopicFocus(null), 2400);
+    return () => { cancelAnimationFrame(frame); clearTimeout(done); };
+  }, [topicFocus]);
+
+  /** Back to the brand list. */
+  function closeBrand() {
+    setBrand(null);
+    setRun(null);
+    onBrandChange?.(null);
+  }
+
   async function openBrand(id: string) {
     const attempt = session.begin("brand");
     setOpening(id);
+    onBrandChange?.(id);
     try {
       const detail = await seoBrandDetail(id, { signal: attempt.signal });
       if (!attempt.current()) return; // a newer brand owns the screen
@@ -422,15 +453,18 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
         if (!attempt.current()) return;
         setPagesDoc(pagesRes.pages);
       } catch (e) {
-        const msg = attempt.failure(e, "Could not load pages");
-        if (!msg) return;
+        const failed = attempt.failure(e, "Could not load pages");
+        if (!failed) return;
+        const msg = plainMessage(failed, "Could not load pages");
         setPagesDoc(null);
         setPagesError(msg);
         onToast(msg, "error");
       }
     } catch (e) {
+      // the brand did not open: the header goes back to what is on screen
+      if (attempt.current()) onBrandChange?.(shownBrandId.current);
       const msg = attempt.failure(e, "Failed to load brand");
-      if (msg) onToast(msg, "error");
+      if (msg) onToast(plainMessage(msg, "Failed to load brand"), "error");
     } finally {
       if (attempt.current()) setOpening(null);
     }
@@ -446,7 +480,7 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
       onToast(`Pages refreshed — ${fmt(doc.pages.length)} page(s)`);
     } catch (e) {
       if (shownBrandId.current !== id) return;
-      const msg = describeFailure(e, "Could not refresh pages");
+      const msg = plainFailure(e, "Could not refresh pages");
       setPagesError(msg);
       onToast(msg, "error");
     } finally {
@@ -479,7 +513,7 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
         onToast("Done — see the brand card for data status");
       }
     } catch (e) {
-      onToast(describeFailure(e, "Analysis failed"), "error");
+      onToast(plainFailure(e, "Analysis failed"), "error");
     } finally {
       setBusy(false);
     }
@@ -499,19 +533,32 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
       setPlan(detail.plan ?? []);
       onToast(`Site review done — ${review.issues.length} finding(s) added to the fix list`);
     } catch (e) {
-      onToast(describeFailure(e, "Site analysis failed"), "error");
+      onToast(plainFailure(e, "Site analysis failed"), "error");
     } finally {
       setSiteBusy(false);
     }
   }
 
+  // Opened on arrival from the Google return. Keyed on the id, so clearing it
+  // (or the reader going back to the brand list) never re-opens anything.
+  useEffect(() => {
+    if (!focusBrand) return;
+    void openBrand(focusBrand);
+    onFocused?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusBrand]);
+
+  /** Same tab, not a popup: `window.open` after an `await` is no longer a
+   *  user gesture, and Safari's blocker ate it. Google returns to
+   *  `/oauth/google`, which brings the reader back to this brand. */
   async function connectGsc(id: string) {
+    setConnecting(true);
     try {
       const { url } = await seoOauthStart(id);
-      window.open(url, "_blank", "width=540,height=680");
-      onToast("Choose the Google account that owns the site's Search Console, press Allow, then hit Refresh data here.");
+      window.location.assign(url);
     } catch (e) {
-      onToast(describeFailure(e, "Could not start the Google connect"), "error");
+      onToast(gscFailure(e, "Couldn't start the Google sign-in — try again."), "error");
+      setConnecting(false);
     }
   }
 
@@ -521,8 +568,9 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
       await seoOauthDisconnect(id);
       setGsc({ connected: false, property: null });
       onToast("Search Console disconnected");
+      await refreshOverview();
     } catch (e) {
-      onToast(describeFailure(e, "Disconnect failed"), "error");
+      onToast(plainFailure(e, "Disconnect failed"), "error");
     }
   }
 
@@ -531,10 +579,17 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
     try {
       await seoDeleteBrand(b.id);
       onToast(`${b.name} removed`);
-      setBrand(null); setRun(null);
+      closeBrand();
+      // Off the list now, here and in the workspace's switcher; the fresh
+      // read below confirms it rather than being waited for.
+      if (overview) {
+        const next = { ...overview, brands: overview.brands.filter((c) => c.brand.id !== b.id) };
+        setOverview(next);
+        publishSeoOverview(next);
+      }
       await refreshOverview();
     } catch (e) {
-      onToast(describeFailure(e, "Remove failed"), "error");
+      onToast(plainFailure(e, "Remove failed"), "error");
     }
   }
 
@@ -544,16 +599,22 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
     try {
       await seoSetTodoStatus(brand.id, todoId, status);
     } catch (e) {
-      onToast(describeFailure(e, "Could not save status"), "error");
+      onToast(plainFailure(e, "Could not save status"), "error");
     }
   }
 
   const sources = overview?.sources;
+  const gscView = readGsc(gsc);
+  const slot = gscSlot(gscView, sources);
+  const noteCtx: NoteContext = {
+    site: brand?.domain ?? "this site",
+    gsc: gscView.connected ? "connected" : slot.mode === "connect" ? "connectable" : "unavailable",
+  };
 
   return (
     <div className="mr-app seo-app">
       <header className="mr-top">
-        <button className="mr-top__back" onClick={() => (brand ? (setBrand(null), setRun(null)) : onBack())} aria-label="Back">
+        <button className="mr-top__back" onClick={() => (brand ? closeBrand() : onBack())} aria-label="Back">
           <Icon name="arrow-left" size={18} />
         </button>
         <div className="mr-top__id">
@@ -576,7 +637,7 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
               <span className="mr-panel__sub">Every site we watch — open one for its fix list and blog topics.</span>
             </div>
             <div className="seo-grid">
-              {(overview?.brands ?? []).map(({ brand: b, last_run, gsc_connected, headline }) => (
+              {(overview?.brands ?? []).map(({ brand: b, last_run, gsc_connected, gsc: gscCard, headline }) => (
                 <div key={b.id} className="seo-card" role="button" tabIndex={0}
                      aria-busy={opening === b.id}
                      onClick={() => void openBrand(b.id)}
@@ -584,7 +645,9 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
                   <div className="seo-card__head">
                     <span className="seo-card__name">
                       {b.name}
-                      {gsc_connected && <span className="seo-chip seo-chip--on seo-card__gsc">GSC ✓</span>}
+                      {readGsc(gscCard, gsc_connected).connected && (
+                        <span className="seo-chip seo-chip--on seo-card__gsc">GSC ✓</span>
+                      )}
                       {opening === b.id && <span className="seo-chip">Opening…</span>}
                     </span>
                     <span className="seo-card__domain">{b.domain}</span>
@@ -653,17 +716,19 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
                 <span className="mr-panel__sub">{brand.domain}{run ? ` · analyzed ${run.at}` : ""}</span>
               </div>
               <div className="seo-detail__actions">
-                {gsc?.connected ? (
-                  <span className="seo-chip seo-chip--on" title={gsc.property ?? undefined}>
+                {slot.mode === "connected" && (
+                  <span className="seo-chip seo-chip--on" title={gscView.property ?? undefined}>
                     Search Console ✓
                     {user?.is_creator && (
                       <button className="seo-chip__x" aria-label="Disconnect Search Console"
                               onClick={() => void disconnectGsc(brand.id)}>×</button>
                     )}
                   </span>
-                ) : (
-                  <button className="seo-btn" onClick={() => void connectGsc(brand.id)}>
-                    <Icon name="link" size={13} /> Connect Search Console
+                )}
+                {slot.mode === "connect" && (
+                  <button className="seo-btn" disabled={connecting} aria-describedby="seo-gsc-line"
+                          onClick={() => void connectGsc(brand.id)}>
+                    <Icon name="link" size={13} /> {connecting ? "Opening Google…" : "Connect Search Console"}
                   </button>
                 )}
                 <button className="seo-btn" disabled={siteBusy} onClick={() => void analyzeSite(brand.id)}>
@@ -678,24 +743,13 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
               </div>
             </div>
 
+            {slot.line && <p id="seo-gsc-line" className="seo-gsc">{slot.line}</p>}
+
             <Story run={run} />
 
-            {plan.length > 0 && (
-              <div className="seo-hero">
-                <div className="seo-hero__title">This week — do these {Math.min(plan.length, 3)}</div>
-                {plan.slice(0, 3).map((p, i) => (
-                  <div key={i} className="seo-hero__item">
-                    <span className="seo-hero__num">{i + 1}</span>
-                    <div className="seo-hero__body">
-                      <span className="seo-hero__action">{p.action}</span>
-                      <span className="seo-hero__detail">{p.detail}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+            <PlanStrip plan={plan} todos={run?.todos ?? []} onSeeFix={seeFix} />
 
-            {run && <DegradedNotes notes={run.degraded} domain={brand.domain} />}
+            {run && <DegradedNotes notes={run.degraded} ctx={noteCtx} />}
 
             {siteReview && (
               <Fold title="Website health"
@@ -729,16 +783,16 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
                 {siteReview.missing_topics.length > 0 && (
                   <>
                     <div className="seo-lab__meta">Topics the site doesn't cover yet — blog fuel:</div>
-                    <div className="seo-cluster__kws">
-                      {siteReview.missing_topics.map((t) => (
-                        <span key={t} className="seo-chip seo-chip--cov-gap">{t}</span>
-                      ))}
-                    </div>
+                    {/* the detail carries each topic's place in the blog plan; an
+                        older backend sends only the strings */}
+                    <MissingTopics list={siteReview.missing_topics_detail ?? siteReview.missing_topics} onSeeTopic={seeTopic}
+                                   planSize={run ? run.topics.filter((t) => !t.avoided).length : 0} />
                   </>
                 )}
                 <div className="seo-lab__meta">
                   Findings are in the Fix list with everything else — nothing to read twice.
                 </div>
+                <ReviewDropped grounding={siteReview.grounding} />
               </div>
               </Fold>
             )}
@@ -823,12 +877,14 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
             )}
 
             <Fold title="Pages" count={pagesDoc?.pages.length} hint="traffic + health, page by page">
-              <PagesView doc={pagesDoc} busy={pagesBusy} error={pagesError}
+              <PagesView doc={pagesDoc} busy={pagesBusy} error={pagesError} noteCtx={noteCtx}
+                todos={run?.todos ?? []} onSeeFix={seeFix}
+                saidAbove={run ? plainNotes(run.degraded, noteCtx) : []}
                 onRefresh={() => void refreshPages(brand.id)} />
             </Fold>
 
             <Fold title="Competitors" hint="top 5 — and what they publish">
-              <CompetitorsView brandId={brand.id} isCreator={!!user?.is_creator} onToast={onToast} />
+              <CompetitorsView brandId={brand.id} isCreator={!!user?.is_creator} onToast={onToast} noteCtx={noteCtx} />
             </Fold>
 
             <Fold title="More tools" hint="ask · keyword lab · briefs · audit">
@@ -841,14 +897,15 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
                 ))}
               </div>
               {tool === "ask" && <AskView brandId={brand.id} brandName={brand.name} />}
-              {tool === "keywords" && <KeywordsView brandId={brand.id} onToast={onToast} />}
-              {tool === "briefs" && <BriefsView brandId={brand.id} onToast={onToast} />}
+              {tool === "keywords" && <KeywordsView brandId={brand.id} onToast={onToast} noteCtx={noteCtx} />}
+              {tool === "briefs" && <BriefsView brandId={brand.id} onToast={onToast} noteCtx={noteCtx} />}
               {tool === "audit" && <AuditView brandId={brand.id} brandName={brand.name} onToast={onToast} />}
             </Fold>
 
             {run && (
               <>
-                <Fold title="Fix list" count={run.todos.length} hint="every fix, biggest win first">
+                <Fold title="Fix list" count={run.todos.length} hint="every fix, biggest win first"
+                      open={fixOpen} onToggle={setFixOpen}>
                 {(
                   <div className="mr-section">
                     <h3 className="mr-section__title">
@@ -858,7 +915,8 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
                     </h3>
                     {run.todos.length === 0 && <div className="seo-empty">Nothing above the impact threshold — refresh after the next content push.</div>}
                     {(showAllTodos ? run.todos : run.todos.slice(0, 10)).map((t, i) => (
-                      <div key={t.id} className={`seo-todo${t.status === "done" ? " seo-todo--done" : ""}`}>
+                      <div key={t.id} id={`seo-fix-${t.id}`} tabIndex={-1}
+                           className={`seo-todo${t.status === "done" ? " seo-todo--done" : ""}${fixFocus === t.id ? " seo-todo--focus" : ""}`}>
                         <span className="seo-todo__rank">{i + 1}</span>
                         {t.est_monthly_clicks != null ? (
                           <div className="seo-todo__gain">+{fmt(t.est_monthly_clicks)}<small>est. clicks/mo</small></div>
@@ -872,10 +930,24 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
                           <div className="seo-todo__action">{t.action}</div>
                           <div className="seo-todo__why">{t.why}</div>
                           <div className="seo-todo__meta">
-                            {!!t.page && <span>{shortPage(t.page)}</span>}
+                            {t.kind === "site" && todoCategoryLabel(t.category) && (
+                              <span className="seo-chip seo-chip--src">{todoCategoryLabel(t.category)}</span>
+                            )}
+                            {(() => {
+                              // Site to-dos cite the page's URL; an older review
+                              // stored its evidence sentence here instead.
+                              const pg = t.kind === "site" ? todoPage(t.page) : null;
+                              if (pg) {
+                                return pg.href
+                                  ? <a href={pg.href} target="_blank" rel="noreferrer">{pg.text}</a>
+                                  : <span>{pg.text}</span>;
+                              }
+                              return t.page ? <span>{shortPage(t.page)}</span> : null;
+                            })()}
                             {t.est_monthly_clicks != null && t.position > 0 && <span>pos {t.position}</span>}
                             {t.impressions != null && <span>{fmt(t.impressions)} impressions</span>}
                           </div>
+                          <TodoPages pages={t.pages} />
                           {t.kind === "decay" && (
                             <UpdatePlanButton brandId={brand.id} page={t.page} onToast={onToast} />
                           )}
@@ -893,12 +965,15 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
                         {showAllTodos ? "Show top 10 only" : `Show all ${run.todos.length}`}
                       </button>
                     )}
+                    {notShownLine(run.todos_not_shown) && (
+                      <div className="seo-lab__meta">{notShownLine(run.todos_not_shown)}</div>
+                    )}
                   </div>
                 )}
                 </Fold>
 
                 <Fold title="Blog plan" count={run.topics.filter((t) => !t.avoided).length}
-                      hint="the next posts to publish">
+                      hint="the next posts to publish" open={planOpen} onToggle={setPlanOpen}>
                 {(() => {
                   const liveTopics = run.topics.filter((t) => !t.avoided);
                   const avoidedTopics = run.topics.filter((t) => t.avoided);
@@ -909,29 +984,7 @@ export function SeoAgent({ onToast, onBack }: { onToast: ToastFn; onBack: () => 
                         <div className="seo-empty">No topics yet — add seed keywords to this brand and refresh.</div>
                       )}
                       {liveTopics.map((t, i) => (
-                        <div key={t.keyword} className="seo-topic">
-                          <div className="seo-topic__main">
-                            <span className="seo-topic__kw"><span className="seo-topic__num">{i + 1}</span> {t.keyword}</span>
-                            <div className="seo-topic__chips">
-                              <span className={`seo-chip seo-chip--tier-${t.priority === "high" ? "high" : t.priority === "medium" ? "medium" : "watch"}`}>
-                                {t.priority} priority
-                              </span>
-                              {t.source === "new idea" && <span className="seo-chip seo-chip--trend-new">new idea</span>}
-                              <span className="seo-chip">{t.angle}</span>
-                              {t.intent && <span className="seo-chip">{t.intent}</span>}
-                              <TrendChip trend={t.trend} />
-                              <DifficultyChip difficulty={t.difficulty} />
-                            </div>
-                            <div className="seo-topic__why">{t.why}</div>
-                            <div className="seo-topic__impact">{t.impact}</div>
-                          </div>
-                          <div className="seo-topic__nums">
-                            <span className="seo-topic__vol">{t.volume_label}</span>
-                            {t.est_monthly_clicks != null && (
-                              <span className="seo-stat__num--good">≈ +{fmt(t.est_monthly_clicks)} clicks/mo</span>
-                            )}
-                          </div>
-                        </div>
+                        <TopicRow key={t.keyword} t={t} index={i + 1} focused={topicFocus === i + 1} />
                       ))}
                       {avoidedTopics.length > 0 && (
                         <div className="seo-avoided">

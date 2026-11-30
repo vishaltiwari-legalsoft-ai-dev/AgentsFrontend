@@ -10,12 +10,27 @@ import {
   createDeadline, deadlineFor, RequestTimeoutError,
   type Deadline, type RequestOptions,
 } from "./requestPolicy";
+/** The UI lab's demo mode (see lib/demo.ts): on only when a build explicitly
+ *  sets NEXT_PUBLIC_PREVIEW_NO_AUTH=1 (next.config.mjs sets no default). The
+ *  fixture module is loaded lazily and only on that path, so a live build
+ *  never ships or evaluates it. */
+const DEMO_MODE = process.env.NEXT_PUBLIC_PREVIEW_NO_AUTH === "1";
 
 export { isAbortError, isTimeoutError, NO_TIMEOUT, RequestSequence, RequestTimeoutError } from "./requestPolicy";
 export type { RequestOptions, RequestTicket } from "./requestPolicy";
 
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8080";
+
+/** Vercel's serverless-function payload ceiling — the platform's limit, not
+ *  ours. Every browser request reaches the backend through the same-origin
+ *  relay (`app/backend/[...path]/route.ts`), and Vercel refuses a body over
+ *  this with a plain-text 413 before the route runs, so the backend never sees
+ *  it and no `detail` comes back. Decimal, the conservative reading of "4.5 MB". */
+export const RELAY_BODY_LIMIT_BYTES = 4_500_000;
+
+/** "6.2 MB" — decimal megabytes to one place, the unit the limit is stated in. */
+export const megabytes = (bytes: number): string => `${(bytes / 1_000_000).toFixed(1)} MB`;
 
 /* ------------------------------ Auth plumbing ---------------------------- */
 
@@ -39,7 +54,14 @@ export function setUnauthorizedHandler(fn: () => void): void {
  *  identical as prose, and telling them apart by matching on that prose is how
  *  a reworded sentence silently turns one into the other. */
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(
+    message: string,
+    readonly status: number,
+    /** The reply's JSON object, when it sent one. Routes that answer
+     *  `{code, reason, detail, ...}` put what a screen branches on here, so a
+     *  state is chosen by its code and never by matching the wording. */
+    readonly body: Readonly<Record<string, unknown>> | null = null,
+  ) {
     super(message);
     this.name = "ApiError";
   }
@@ -50,13 +72,61 @@ export class ApiError extends Error {
 export const apiStatus = (e: unknown): number | null =>
   e instanceof ApiError ? e.status : null;
 
-async function parseError(response: Response): Promise<string> {
+/** FastAPI's `HTTPException(detail={...})` arrives as `{"detail": {code,
+ *  message}}`: the coded refusal one level down. Null for a string `detail`,
+ *  a validation array, or no body. */
+const nestedDetail = (body: Readonly<Record<string, unknown>> | null | undefined): Record<string, unknown> | null => {
+  const d = body?.detail;
+  return d && typeof d === "object" && !Array.isArray(d) ? d as Record<string, unknown> : null;
+};
+
+/** The `code` a coded error reply carried, or null — a route that sends none,
+ *  a backend older than the code, or no reply at all. Read at the top level
+ *  (`{code, detail}`) first, then inside an object `detail`. */
+export const apiCode = (e: unknown): string | null => {
+  if (!(e instanceof ApiError)) return null;
+  if (typeof e.body?.code === "string") return e.body.code;
+  const inner = nestedDetail(e.body)?.code;
+  return typeof inner === "string" ? inner : null;
+};
+
+/** The rest of a coded error reply (`billed`, `unsupported`, `errors`…), or an
+ *  empty object. Every field read from it needs its own default. */
+export const apiBody = (e: unknown): Readonly<Record<string, unknown>> =>
+  (e instanceof ApiError && e.body) || {};
+
+async function readErrorReply(response: Response): Promise<{ message: string; body: Record<string, unknown> | null }> {
   try {
-    const data = await response.json();
-    return typeof data?.detail === "string" ? data.detail : "Request failed";
+    const data: unknown = await response.json();
+    const body = data && typeof data === "object" && !Array.isArray(data)
+      ? data as Record<string, unknown> : null;
+    // A coded refusal's `message` is written for the reader, same as a string
+    // `detail`; before this it collapsed to "Request failed".
+    const inner = nestedDetail(body)?.message;
+    const message = typeof body?.detail === "string" ? body.detail
+      : typeof inner === "string" && inner.trim() ? inner
+      : "Request failed";
+    return { message, body };
   } catch {
-    return `Request failed (${response.status})`;
+    // A reply with no JSON body never came from the backend. The one such
+    // reply with a known cause is the relay's 413: Vercel refused the body on
+    // its size (`RELAY_BODY_LIMIT_BYTES`), so say that in words rather than a
+    // bare status. Every other status keeps the plain fallback.
+    const message = response.status === 413
+      ? `The upload is larger than the console accepts (${megabytes(RELAY_BODY_LIMIT_BYTES)}).`
+      : `Request failed (${response.status})`;
+    return { message, body: null };
   }
+}
+
+async function parseError(response: Response): Promise<string> {
+  return (await readErrorReply(response)).message;
+}
+
+/** A non-2xx reply as an `ApiError`, carrying its status and its JSON body. */
+async function apiError(response: Response): Promise<ApiError> {
+  const { message, body } = await readErrorReply(response);
+  return new ApiError(message, response.status, body);
 }
 
 /** The single choke point for every call in this file, so the deadline and the
@@ -83,6 +153,15 @@ async function send(
   const deadline = createDeadline(path, init.method, opts);
   const timedOut = () => new RequestTimeoutError(deadlineFor(path, init.method, opts.timeoutMs));
   let response: Response;
+  // Demo mode answers known GETs locally before the network is asked —
+  // writes and unknown paths fall through and fail as honestly as ever.
+  const demo = DEMO_MODE ? (await import("./demo")).demoAnswer(path, init.method || "GET") : null;
+  if (demo) {
+    response = new Response(JSON.stringify(demo.body), {
+      status: demo.status ?? 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  } else {
   try {
     response = await fetch(`${API_URL}${path}`, { ...init, headers, signal: deadline.signal });
   } catch (e) {
@@ -91,6 +170,7 @@ async function send(
     // both surface as the same AbortError out of fetch.
     if (deadline.expired) throw timedOut();
     throw e;
+  }
   }
   if (response.status === 401) {
     deadline.clear();
@@ -129,7 +209,7 @@ async function requestJson<T>(
 ): Promise<T> {
   const { response, deadline, timedOut } = await send(path, init, opts ?? {});
   try {
-    if (!response.ok) throw new ApiError(await parseError(response), response.status);
+    if (!response.ok) throw await apiError(response);
     return (await response.json()) as T;
   } catch (e) {
     if (deadline.expired) throw timedOut();
@@ -178,9 +258,10 @@ async function sendForm<T>(path: string, form: FormData, opts?: RequestOptions):
 }
 
 /** A body we stream instead of parsing — an artifact, a font, a report PDF, the
- *  extension bundle. This is the one place `request()` is called: the deadline
- *  is released once the headers land, so a large download is never cut off
- *  mid-stream by a timer meant for a slow *server*, not a slow *transfer*. */
+ *  extension bundle. This and `fetchFile` are the only places `request()` is
+ *  called: the deadline is released once the headers land, so a large download
+ *  is never cut off mid-stream by a timer meant for a slow *server*, not a slow
+ *  *transfer*. */
 async function fetchBlob(
   path: string,
   init: RequestInit = {},
@@ -192,12 +273,46 @@ async function fetchBlob(
   // own "Not Found", and a caller that can read the status can say that in
   // words instead of printing two vague ones. Still an `Error`, so the call
   // sites that only read `.message` are untouched.
-  if (!response.ok) throw new ApiError(await parseError(response), response.status);
+  if (!response.ok) throw await apiError(response);
   return response.blob();
 }
 
+/** The filename a `Content-Disposition` header names, or null. Prefers the
+ *  RFC 5987 `filename*=UTF-8''…` form when both are sent. */
+export function dispositionFilename(header: string | null): string | null {
+  const h = header || "";
+  const m = /filename\*=(?:UTF-8'')?"?([^";]+)"?/i.exec(h) || /filename="?([^";]+)"?/i.exec(h);
+  if (!m) return null;
+  try { return decodeURIComponent(m[1]); } catch { return m[1]; }
+}
+
+/** `fetchBlob` plus the name the server gave the file, for a download the
+ *  backend names itself (the PR Writer's export). Same deadline discipline. */
+async function fetchFile(
+  path: string,
+  init: RequestInit = {},
+  opts?: RequestOptions,
+): Promise<{ blob: Blob; filename: string | null }> {
+  const response = await request(path, init, opts);
+  if (!response.ok) throw await apiError(response);
+  return { blob: await response.blob(), filename: dispositionFilename(response.headers.get("Content-Disposition")) };
+}
+
+/** `fetchBlob` read as text — for a document the console shows inside a
+ *  sandboxed `<iframe srcdoc>` rather than navigating to it. Report HTML must
+ *  never become an object URL: a `blob:` URL inherits this origin, and this
+ *  origin holds the login token. */
+async function fetchText(
+  path: string,
+  init?: RequestInit,
+  opts?: RequestOptions,
+): Promise<string> {
+  return (await fetchBlob(path, init, opts)).text();
+}
+
 /** `fetchBlob` as an object URL, for an `<img src>` or an `<a download>` click.
- *  Callers own the URL and should revoke it when they're done with it. */
+ *  Callers own the URL and should revoke it when they're done with it. Never
+ *  for HTML — see `fetchText`. */
 async function blobUrl(
   path: string,
   init?: RequestInit,
@@ -326,6 +441,98 @@ export async function getAdminUsers(): Promise<{ users: AdminUser[]; total: numb
 
 export async function getAdminAnalytics(): Promise<Analytics> {
   return getJson("/api/admin/analytics");
+}
+
+/* ------------------------ Usage by your team, by people ------------------ */
+
+/** How a row on the chart was tied to an account. `none` means the person has
+ *  not signed in yet; `ambiguous` means two accounts look like them and nothing
+ *  was attached. Neither is a count of zero. */
+export type TeamMatch = "email" | "name" | "ambiguous" | "none";
+
+export interface TeamReportee {
+  name: string;
+  title: string;
+  email: string | null;
+  user_id: string | null;
+  match: TeamMatch;
+  last_login: string | null;
+  today: number;
+  week: number;
+  month: number;
+  /** Runs this month by hub agent id (`a1`, `a2`, …); names via `AGENTS`. */
+  by_agent: Record<string, number>;
+  last_run_at: string | null;
+  /** False when this person's record could not be read. The counts above are
+   *  then not figures, and must not be shown as any number — 0 included. */
+  read_ok: boolean;
+}
+
+export interface TeamUsageTeam {
+  manager: { name: string; title: string };
+  /** The three windows the counts cover, as the backend drew them:
+   *  `YYYY-MM-DD`, `YYYY-MM-DD`, `YYYY-MM`. */
+  today: string;
+  week_from: string;
+  month: string;
+  reportees: TeamReportee[];
+  totals: { today: number; week: number; month: number };
+}
+
+export interface HumansUser {
+  user_id: string;
+  email: string;
+  name: string;
+  runs: number;
+  /** Runs this month by hub agent id, when the backend sends it (additive,
+   *  2026-10-08). Absent or empty means no chips, never "no runs". */
+  by_agent?: Record<string, number>;
+}
+
+export interface HumansMonth {
+  year_month: string;
+  runs: number;
+  users: number;
+  by_user: HumansUser[];
+}
+
+/** One calendar day of agent runs by people. Humans only: scheduled (cron)
+ *  runs are never counted, on any day. */
+export interface HumansDay {
+  /** `YYYY-MM-DD`, a calendar day in the viewer's timezone. */
+  day: string;
+  /** Agent runs people started that day. */
+  runs: number;
+  /** Distinct people who ran anything that day. */
+  people: number;
+}
+
+export interface HumansUsage {
+  months: HumansMonth[];
+  /** The backend's own sentence about what is left out. Shown verbatim. */
+  excluded: string;
+  /** The last 60 calendar days in the viewer's timezone, oldest first, every
+   *  day present (a day nobody ran anything is a zero, not a gap), today last.
+   *  Today is a partial day — it is still going — so it is never a figure to
+   *  compare. Humans only; cron excluded. Additive (2026-10-09): absent on an
+   *  older backend, and then the board offers no trend. */
+  daily?: HumansDay[];
+}
+
+export interface TeamUsage {
+  generated_at: string;
+  viewer: { manager: boolean; admin: boolean; matched_as: string | null };
+  /** Null unless the viewer is a sub-manager on the chart. */
+  team: TeamUsageTeam | null;
+  /** Null unless the viewer is an admin. */
+  humans: HumansUsage | null;
+}
+
+/** What the viewer's reportees asked of the agents (today, week, month) and,
+ *  for an admin, agent runs by humans per month. Both sections are null for a
+ *  plain member; a viewer can be both. */
+export function teamUsage(months = 3, opts?: RequestOptions): Promise<TeamUsage> {
+  return getJson(`/api/usage/team?months=${months}`, opts);
 }
 
 // Admin-only runtime settings (OpenRouter key + model ids). The key is never
@@ -1199,7 +1406,7 @@ export function gdUploadBrandReferences(
 async function deleteNoContent(path: string, opts?: RequestOptions): Promise<void> {
   const { response, deadline } = await send(path, { method: "DELETE" }, opts ?? {});
   try {
-    if (!response.ok) throw new ApiError(await parseError(response), response.status);
+    if (!response.ok) throw await apiError(response);
   } finally {
     deadline.clear();
   }
@@ -1616,11 +1823,24 @@ export type MrReportKind = (typeof MR_REPORT_KINDS)[number];
 export const MR_BOARD_KINDS = ["board_report", "board_report_comparison"] as const;
 export type MrBoardKind = (typeof MR_BOARD_KINDS)[number];
 
+/** The vendor performance report, also kept out of the ten: one month, built
+ *  at `POST /api/mr/vendor-report` (which `POST /api/mr/reports/{kind}` names
+ *  with a 422), no model in it, and filed on the same run rail. */
+export const MR_VENDOR_KINDS = ["vendor_report"] as const;
+export type MrVendorKind = (typeof MR_VENDOR_KINDS)[number];
+
 /** Any kind the run rail can hand back. */
-export type MrAnyReportKind = MrReportKind | MrBoardKind;
+export type MrAnyReportKind = MrReportKind | MrBoardKind | MrVendorKind;
 
 export const isBoardKind = (kind: string): kind is MrBoardKind =>
   (MR_BOARD_KINDS as readonly string[]).includes(kind);
+
+export const isVendorKind = (kind: string): kind is MrVendorKind =>
+  (MR_VENDOR_KINDS as readonly string[]).includes(kind);
+
+/** One of the ten campaign kinds — the only ones the narrative reader opens. */
+export const isCampaignKind = (kind: string): kind is MrReportKind =>
+  (MR_REPORT_KINDS as readonly string[]).includes(kind);
 
 export interface MrDataGap {
   source: string;
@@ -2187,12 +2407,564 @@ export const mrBuildBoardReport = (period: string, compareTo?: string) =>
 export const mrGetBoardRun = (id: string) => getJson<MrBoardReport>(`/api/mr/runs/${id}`);
 
 /** The board report as a document. Both endpoints are authenticated, so the
- *  bytes are fetched with the caller's token and handed over as an object URL:
- *  an `<a href>` straight to the endpoint would arrive without one and 401. */
-export const mrBoardReportHtmlUrl = (id: string) =>
-  blobUrl(`/api/mr/board-report/${id}/html`);
+ *  bytes are fetched with the caller's token: an `<a href>` straight to the
+ *  endpoint would arrive without one and 401.
+ *
+ *  The HTML comes back as **text**, for a sandboxed `<iframe srcdoc>` — never
+ *  as an object URL. A `blob:` URL opened in a tab runs in this origin, next to
+ *  the login token. The PDF is a file to save, so it stays an object URL. */
+export const mrBoardReportHtml = (id: string) =>
+  fetchText(`/api/mr/board-report/${id}/html`);
 export const mrBoardReportPdfUrl = (id: string) =>
   blobUrl(`/api/mr/board-report/${id}/pdf`);
+
+/* ---------------------------- vendor performance -------------------------- */
+
+export interface MrVendorMonth {
+  year_month: string; // "2026-09"
+  label: string;      // "September 2026"
+}
+
+/** The month picker, and the two switches the band reads before it draws. */
+export interface MrVendorPeriods {
+  /** `MR_VENDOR_REPORT` on this server. Off, the band and every vendor row in
+   *  the history are not drawn at all. */
+  enabled: boolean;
+  /** Whether the PDF renderer is configured. Off, the PDF button is disabled
+   *  with a sentence rather than offered and then failed. */
+  pdf_available: boolean;
+  pdf_unavailable_reason: string | null;
+  /** Months with a vendor sweep, newest first. */
+  months: MrVendorMonth[];
+  /** Which template the next build uses. `null` when the server did not say —
+   *  a backend older than team templates, where it is always the built-in. */
+  template: MrTemplateLine | null;
+}
+
+/** The band's one-line "which template" answer. `kind: null` is the server
+ *  saying it could not read its template store — not a claim of the built-in. */
+export interface MrTemplateLine {
+  kind: string | null;
+  number: number | null;
+  /** The email the change was recorded under, and the name to show. A
+   *  backend older than names sends none; the email stands in. */
+  set_by: string | null;
+  set_by_name: string | null;
+  set_at: string | null;
+}
+
+/** What a backend that does not build vendor reports amounts to. */
+export const MR_VENDOR_OFF: MrVendorPeriods = {
+  enabled: false, pdf_available: false, pdf_unavailable_reason: null, months: [], template: null,
+};
+
+const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const obj = (v: unknown): Record<string, unknown> =>
+  (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
+
+function readTemplateLine(raw: unknown): MrTemplateLine | null {
+  if (!raw || typeof raw !== "object") return null;
+  const t = obj(raw);
+  return { kind: str(t.kind), number: num(t.number), set_by: str(t.set_by),
+           set_by_name: str(t.set_by_name), set_at: str(t.set_at) };
+}
+
+/** The periods reply, with every field read against a default.
+ *
+ *  Vercel ships in about a minute and Cloud Run in four to six, so for a few
+ *  minutes this console talks to a backend that may send none of these. Absent
+ *  `enabled` is OFF (draw nothing); absent `pdf_available` is "ask the server"
+ *  — the PDF route answers 503 with its own reason, so an enabled button can
+ *  only fail honestly, while a wrongly disabled one would hide a working PDF. */
+export function readVendorPeriods(raw: unknown): MrVendorPeriods {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const months = Array.isArray(r.months)
+    ? r.months.flatMap((m): MrVendorMonth[] => {
+        const ym = (m as Record<string, unknown> | null)?.year_month;
+        const label = (m as Record<string, unknown> | null)?.label;
+        return typeof ym === "string" && ym
+          ? [{ year_month: ym, label: typeof label === "string" && label ? label : ym }]
+          : [];
+      })
+    : [];
+  return {
+    enabled: r.enabled === true,
+    pdf_available: r.pdf_available !== false,
+    pdf_unavailable_reason:
+      typeof r.pdf_unavailable_reason === "string" ? r.pdf_unavailable_reason : null,
+    months,
+    template: readTemplateLine(r.template),
+  };
+}
+
+/** `GET /api/mr/vendor-report/periods`. Answers 200 with `enabled: false` when
+ *  the switch is off; a 404 is a backend that predates the route, which for the
+ *  panel is the same thing — no band. Anything else is a real failure. */
+export async function mrVendorReportPeriods(): Promise<MrVendorPeriods> {
+  try {
+    return readVendorPeriods(await getJson<unknown>("/api/mr/vendor-report/periods"));
+  } catch (e) {
+    if (apiStatus(e) === 404) return MR_VENDOR_OFF;
+    throw e;
+  }
+}
+
+/** One figure the report prints as a dash, and why. */
+export interface MrVendorMissing {
+  metric: string;
+  label: string;
+  /** The vendors it is missing for, or `"portfolio"` for a portfolio total. */
+  vendors: string[] | "portfolio";
+  reason: string;
+}
+
+/** Which template a run was built with: `{kind, number, id}`, kind `builtin`,
+ *  `layout` or `html`. A built-in build made while the team had its own
+ *  template says why: `fallback` (the team template failed on this report, with
+ *  the reason) or `override_of` (it would have worked; the built-in was chosen). */
+export interface MrVendorTemplate {
+  kind: string;
+  number?: number | null;
+  id?: string | null;
+  fallback?: { number?: number | null; id?: string | null; reason?: string | null } | null;
+  override_of?: { number?: number | null; id?: string | null } | null;
+}
+
+/** The parts of `structured` the panel reads. The document itself is the
+ *  server's HTML — the panel never re-derives it from these. */
+export interface MrVendorStructured {
+  year_month?: string;
+  month_label?: string;
+  /** Optional: a run that does not carry it says nothing about missing
+   *  figures, which must not render as "none missing". */
+  missing?: MrVendorMissing[];
+  [key: string]: unknown;
+}
+
+/** A vendor run, as built or as read back off the run rail. `links` and
+ *  `reused` come only with a build; the rail's copy has neither. */
+export interface MrVendorRun {
+  id: string;
+  kind: MrVendorKind;
+  generated_at: string;
+  built_at?: string;
+  sweep_date?: string;
+  template?: MrVendorTemplate;
+  reused?: boolean;
+  links?: { html?: string; pdf?: string };
+  structured: MrVendorStructured;
+  sources?: MrSource[];
+  ai?: boolean;
+  fallback_reason?: string;
+}
+
+/** Build — or re-serve — the vendor report for one month. No `year_month` is
+ *  the newest month with a sweep. No `template` is the workspace's active one;
+ *  `builtin: true` sends `template: "builtin"`, the only way a build uses the
+ *  built-in while the team has its own — the server never swaps it silently.
+ *
+ *  Refusals are coded: 422 `empty_month` / `invalid_month` /
+ *  `invalid_template`, and 409 `template_failed` (with `can_use_builtin`) when
+ *  the team template cannot render this report. Nothing is built on either. */
+export const mrBuildVendorReport = (yearMonth?: string, opts: { builtin?: boolean } = {}) =>
+  postJson<MrVendorRun>("/api/mr/vendor-report", {
+    ...(yearMonth ? { year_month: yearMonth } : {}),
+    ...(opts.builtin ? { template: "builtin" } : {}),
+  });
+
+/** The same run read back off the rail — same URL as `mrGetRun`, typed for
+ *  the vendor reader. */
+export const mrGetVendorRun = (id: string) => getJson<MrVendorRun>(`/api/mr/runs/${id}`);
+
+/** The vendor report as a document: HTML as text for the sandboxed viewer,
+ *  and the PDF as a file to save. */
+export const mrVendorReportHtml = (id: string) =>
+  fetchText(`/api/mr/vendor-report/${id}/html`);
+export const mrVendorReportPdfUrl = (id: string) =>
+  blobUrl(`/api/mr/vendor-report/${id}/pdf`);
+
+/* --------------------------- team report templates ------------------------ */
+// `/api/mr/report-templates*`. The template is the WORKSPACE's, and any member
+// may read a sample, save a version or switch — no admin gate, by the owner's
+// decision. Every reply below is read through a function that gives each field
+// a default, because for a few minutes after a deploy this console can be
+// talking to a backend that sends none of them.
+
+/** One section of a layout: `{type, title, options}`, `type` from the
+ *  renderer's section registry. The UI reorders, shows/hides and renames; it
+ *  never edits `options` or the theme — those go back to the server untouched. */
+export interface MrLayoutSection {
+  type: string;
+  title: string | null;
+  options: Record<string, unknown>;
+}
+
+export interface MrLayout {
+  /** The sample's colours and fonts. Opaque here: passed back as it came. */
+  theme?: Record<string, unknown>;
+  sections: MrLayoutSection[];
+}
+
+/** A saved template version, or the built-in (`id: "builtin"`). */
+export interface MrTemplateVersion {
+  id: string;
+  kind: string;                 // builtin | layout | html
+  number: number | null;
+  source_kind: string | null;   // pdf | image | html | builder
+  filename: string | null;
+  /** Emails, as the change was recorded; `_name` is who to show. A backend
+   *  older than names sends none, and the email stands in. */
+  created_by: string | null;
+  created_by_name: string | null;
+  created_at: string | null;
+  /** Who last made this version the active one, and when. */
+  set_by: string | null;
+  set_by_name: string | null;
+  set_at: string | null;
+  active: boolean;
+}
+
+export interface MrTemplatePlaceholder {
+  token: string;                // "{{total_spend}}" / "{{table:vendor_scorecard}}"
+  /** "Total Spend" / "Vendor scorecard" — for a block, the section's name as
+   *  the report prints it. Null from a backend older than the field. */
+  title: string | null;
+  description: string;
+  /** `scalar`, or the section's kind — one of `MR_PLACEHOLDER_KINDS` today;
+   *  a kind the server adds later is still a string here, never a crash. */
+  kind: string;
+  /** A scalar's format (`money`, `pct`, `int`, `date`, `text`). Null for a
+   *  block, and from a backend that does not send it — the listing route does
+   *  not yet; the description carries the word instead. */
+  format: string | null;
+  /** The live value from the newest month ("$2,737"); null with no figures. */
+  example: string | null;
+}
+
+/** The placeholder kinds the renderer's registry has, as the listing sends
+ *  them. `cards` is `{{cards:vendor_detail}}`, the per-vendor card grid. */
+export const MR_PLACEHOLDER_KINDS = [
+  "scalar", "band", "tiles", "chart", "table", "list", "block", "note", "cards",
+] as const;
+export type MrPlaceholderKind = (typeof MR_PLACEHOLDER_KINDS)[number];
+
+export interface MrTemplateListing {
+  enabled: boolean;
+  active: MrTemplateVersion | null;
+  /** Saved versions, newest first. The built-in is not among them. */
+  versions: MrTemplateVersion[];
+  placeholders: MrTemplatePlaceholder[];
+  examples_from: MrVendorMonth | null;
+  /** Sample readings the workspace has left today; null when not said. */
+  readings_left_today: number | null;
+  readings_per_day: number | null;
+  /** The built-in template's own layout, to arrange by hand from without a
+   *  round trip. Null from a backend older than the field; the layout route
+   *  (`mrTemplateLayout("builtin")`) answers the same thing. */
+  default_layout: MrLayout | null;
+}
+
+export const MR_TEMPLATES_OFF: MrTemplateListing = {
+  enabled: false, active: null, versions: [], placeholders: [], examples_from: null,
+  readings_left_today: null, readings_per_day: null, default_layout: null,
+};
+
+/** A layout as the server sent it, or null when it is not one. Sections that
+ *  are not `{type: string}` are dropped rather than guessed at. */
+export function readLayout(raw: unknown): MrLayout | null {
+  const r = obj(raw);
+  if (!Array.isArray(r.sections)) return null;
+  const sections = r.sections.flatMap((s): MrLayoutSection[] => {
+    const o = obj(s);
+    return typeof o.type === "string" && o.type
+      ? [{ type: o.type, title: str(o.title), options: obj(o.options) }]
+      : [];
+  });
+  const theme = obj(r.theme);
+  return Object.keys(theme).length ? { theme, sections } : { sections };
+}
+
+function readVersion(raw: unknown): MrTemplateVersion | null {
+  const v = obj(raw);
+  const id = str(v.id);
+  if (!id) return null;
+  return {
+    id,
+    kind: str(v.kind) || (id === "builtin" ? "builtin" : "layout"),
+    number: num(v.number),
+    source_kind: str(v.source_kind),
+    filename: str(v.filename),
+    created_by: str(v.created_by),
+    created_by_name: str(v.created_by_name),
+    created_at: str(v.created_at),
+    set_by: str(v.set_by),
+    set_by_name: str(v.set_by_name),
+    set_at: str(v.set_at),
+    active: v.active === true,
+  };
+}
+
+export function readTemplateListing(raw: unknown): MrTemplateListing {
+  const r = obj(raw);
+  if (r.enabled !== true) return MR_TEMPLATES_OFF;
+  const ex = obj(r.examples_from);
+  return {
+    enabled: true,
+    active: readVersion(r.active),
+    versions: Array.isArray(r.versions)
+      ? r.versions.flatMap((v) => { const read = readVersion(v); return read ? [read] : []; })
+      : [],
+    placeholders: Array.isArray(r.placeholders)
+      ? r.placeholders.flatMap((p): MrTemplatePlaceholder[] => {
+          const o = obj(p);
+          const token = str(o.token);
+          return token
+            ? [{ token, title: str(o.title), description: str(o.description) || "",
+                 kind: str(o.kind) || "scalar",
+                 format: str(o.format),
+                 example: typeof o.example === "string" ? o.example : null }]
+            : [];
+        })
+      : [],
+    examples_from: str(ex.year_month)
+      ? { year_month: str(ex.year_month)!, label: str(ex.label) || str(ex.year_month)! }
+      : null,
+    readings_left_today: num(r.readings_left_today),
+    readings_per_day: num(obj(r.limits).readings_per_day),
+    default_layout: readLayout(r.default_layout),
+  };
+}
+
+/** `GET /api/mr/report-templates`. `enabled: false` (or a 404 from a backend
+ *  older than the route) hides everything template-related. */
+export async function mrReportTemplates(): Promise<MrTemplateListing> {
+  try {
+    return readTemplateListing(await getJson<unknown>("/api/mr/report-templates"));
+  } catch (e) {
+    if (apiStatus(e) === 404) return MR_TEMPLATES_OFF;
+    throw e;
+  }
+}
+
+export interface MrTemplateUpload {
+  filename: string | null;
+  kind: string | null;
+  size: number | null;
+}
+
+export interface MrTemplatePreview {
+  preview_html: string | null;
+  /** Why there is no preview, in words to show. */
+  preview_unavailable_reason: string | null;
+  /** …and as a code to act on: `no_data` and `store_unavailable` leave Save
+   *  open (the server re-checks on save), `template_failed` holds it. Null
+   *  with a preview, or from a backend older than the code — where Save stays
+   *  open and the server's re-check is the guard. */
+  preview_unavailable_code: string | null;
+}
+
+/** A PDF, a picture, or a designed HTML page with no placeholders
+ *  (`html_sample`), read by the model into a layout. Nothing is saved. */
+export interface MrTemplateSampleReading extends MrTemplatePreview {
+  source_kind: "pdf" | "image" | "html_sample";
+  upload: MrTemplateUpload;
+  layout: MrLayout;
+  /** For an HTML sample: what the sanitizer took out before the reader saw
+   *  it, by kind (`scripts`, `handlers`, `external_urls`…), zero counts
+   *  dropped. Empty for a PDF or picture, and from a backend older than it. */
+  removed: Record<string, number>;
+  /** Sections the sample has that no figures exist for — left out, not invented. */
+  unsupported: { title: string; description: string }[];
+  /** Every sample section that is not in `layout`, each with why: the
+   *  unsupported ones first, then duplicates the reader dropped. Empty when
+   *  nothing was left out — and from a backend older than the field, where
+   *  `unsupported` is the whole story. */
+  left_out: MrLeftOut[];
+  matched_count: number | null;
+  readings_left_today: number | null;
+}
+
+/** One sample section that is not in the template, and the reason. */
+export interface MrLeftOut {
+  title: string;
+  reason: string;
+}
+
+/** `left_out` as the extract route sends it — on its 200 body and on its 422
+ *  `nothing_matched` body alike. Anything that is not a list is "none said". */
+export function readLeftOut(raw: unknown): MrLeftOut[] {
+  return Array.isArray(raw)
+    ? raw.map((u) => ({ title: str(obj(u).title) || "A section", reason: str(obj(u).reason) || "" }))
+    : [];
+}
+
+/** One reason an HTML template cannot be saved. */
+export interface MrTemplateProblem {
+  line: number | null;
+  placeholder: string | null;
+  message: string;
+  suggestion: string | null;
+}
+
+/** An HTML file, checked. No model call, no reading spent. */
+export interface MrTemplateHtmlCheck extends MrTemplatePreview {
+  source_kind: "html";
+  upload: MrTemplateUpload;
+  /** What a save stores — the file with everything unsafe taken out. */
+  sanitized_html: string | null;
+  errors: MrTemplateProblem[];
+  /** What was taken out, by kind (`scripts`, `handlers`, `external_urls`…). */
+  removed: Record<string, number>;
+  placeholders_used: string[];
+  can_save: boolean;
+}
+
+export type MrTemplateReading = MrTemplateSampleReading | MrTemplateHtmlCheck;
+
+function readUpload(raw: unknown): MrTemplateUpload {
+  const u = obj(raw);
+  return { filename: str(u.filename), kind: str(u.kind), size: num(u.size) };
+}
+
+export function readTemplateProblems(raw: unknown): MrTemplateProblem[] {
+  return Array.isArray(raw)
+    ? raw.map((e) => {
+        const o = obj(e);
+        return {
+          line: num(o.line), placeholder: str(o.placeholder),
+          message: str(o.message) || "This template has a problem the server did not describe.",
+          suggestion: str(o.suggestion),
+        };
+      })
+    : [];
+}
+
+/** The sanitizer's counts, keeping only the kinds that were actually taken out. */
+function readRemoved(raw: unknown): Record<string, number> {
+  const removed: Record<string, number> = {};
+  for (const [k, v] of Object.entries(obj(raw))) {
+    if (typeof v === "number" && v > 0) removed[k] = v;
+  }
+  return removed;
+}
+
+function readPreview(r: Record<string, unknown>): MrTemplatePreview {
+  return {
+    preview_html: typeof r.preview_html === "string" && r.preview_html ? r.preview_html : null,
+    preview_unavailable_reason: str(r.preview_unavailable_reason),
+    preview_unavailable_code: str(r.preview_unavailable_code),
+  };
+}
+
+/** The extract answer, either shape. The server decides what the file is from
+ *  its bytes; an answer this console cannot read is a failure, not a guess. */
+export function readTemplateReading(raw: unknown): MrTemplateReading {
+  const r = obj(raw);
+  if (r.source_kind === "html") {
+    return {
+      source_kind: "html",
+      upload: readUpload(r.upload),
+      sanitized_html: typeof r.sanitized_html === "string" && r.sanitized_html ? r.sanitized_html : null,
+      errors: readTemplateProblems(r.errors),
+      removed: readRemoved(r.removed),
+      placeholders_used: Array.isArray(r.placeholders_used)
+        ? r.placeholders_used.filter((p): p is string => typeof p === "string") : [],
+      // Absent is "cannot save": a save button the server never offered would
+      // only be refused.
+      can_save: r.can_save === true,
+      ...readPreview(r),
+    };
+  }
+  const layout = readLayout(r.layout);
+  if ((r.source_kind === "pdf" || r.source_kind === "image" || r.source_kind === "html_sample") && layout) {
+    return {
+      source_kind: r.source_kind,
+      upload: readUpload(r.upload),
+      layout,
+      removed: readRemoved(r.removed),
+      unsupported: Array.isArray(r.unsupported)
+        ? r.unsupported.map((u) => ({ title: str(obj(u).title) || "A section",
+                                       description: str(obj(u).description) || "" }))
+        : [],
+      left_out: readLeftOut(r.left_out),
+      matched_count: num(r.matched_count),
+      readings_left_today: num(r.readings_left_today),
+      ...readPreview(r),
+    };
+  }
+  throw new Error("The server answered the sample in a shape this console does not read. Nothing was saved.");
+}
+
+/** Read a sample report — PDF, PNG, JPEG or HTML; the server decides the path.
+ *  A PDF or picture is one model call, metered per workspace per day; an HTML
+ *  file is checked and costs no reading — unless it has no placeholders at
+ *  all, when it is a designed sample and is read like a PDF (`html_sample`). Refusals are coded: 422
+ *  `invalid_file` and the reader's upload codes, 413 `too_large` (refused
+ *  before auth, on the body's size), 429 `rate_limited`, 503/502 for the reader
+ *  itself — each with `billed` and `readings_left_today` — and, for an HTML
+ *  file, 503 `check_unavailable` when the checker could not run. */
+export async function mrReadTemplateSample(file: File): Promise<MrTemplateReading> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  return readTemplateReading(await sendForm<unknown>("/api/mr/report-templates/extract", form));
+}
+
+/** Preview a layout arranged by hand, in the newest month's real figures.
+ *  Nothing is saved. 422 `invalid_layout` carries the reason. */
+export async function mrPreviewTemplateLayout(layout: MrLayout): Promise<MrTemplatePreview> {
+  return readPreview(obj(await postJson<unknown>("/api/mr/report-templates/preview", { layout })));
+}
+
+export type MrTemplateSave =
+  | { source_kind: "pdf" | "image" | "html_sample" | "builder"; filename?: string | null; layout: MrLayout }
+  | { source_kind: "html"; filename?: string | null; html: string };
+
+/** Save a version for the whole workspace; it becomes the active one. The
+ *  server re-checks everything. 422 `template_invalid` (with `errors` for
+ *  HTML), `invalid_layout`, `invalid_template`, `too_large`; 413 `too_large`
+ *  on the body's size; 503 `check_unavailable` when HTML could not be checked. */
+export async function mrSaveTemplate(body: MrTemplateSave): Promise<MrTemplateVersion | null> {
+  const r = obj(await postJson<unknown>("/api/mr/report-templates", body));
+  return readVersion(r.version) ?? readVersion(r.active);
+}
+
+/** One version's sections, to arrange by hand from: `{id, kind, number, layout}`.
+ *  `"builtin"` is the built-in's. The version list carries no bodies, so this
+ *  is one read when arranging starts. Refusals are coded: 404 `not_found` (not
+ *  this workspace's), 422 `not_a_layout` (an HTML version has no sections). */
+export interface MrTemplateLayout {
+  id: string;
+  kind: string;
+  number: number | null;
+  layout: MrLayout;
+}
+
+export async function mrTemplateLayout(id: string): Promise<MrTemplateLayout> {
+  const r = obj(await getJson<unknown>(
+    `/api/mr/report-templates/${encodeURIComponent(id)}/layout`));
+  const layout = readLayout(r.layout);
+  if (!layout || !layout.sections.length) {
+    throw new Error("The server sent no sections for that template, so there is nothing to arrange.");
+  }
+  return { id: str(r.id) || id, kind: str(r.kind) || "layout", number: num(r.number), layout };
+}
+
+/** Make a saved version — or `"builtin"` — the one the team's next report uses. */
+export async function mrActivateTemplate(id: string): Promise<MrTemplateVersion | null> {
+  const r = obj(await postJson<unknown>(
+    `/api/mr/report-templates/${encodeURIComponent(id)}/activate`, {}));
+  return readVersion(r.active);
+}
+
+/** The documented HTML starter, as a file to save. The bytes are re-typed as
+ *  `application/octet-stream` before they become an object URL: this is a
+ *  download, and a `blob:` URL that a browser would render as HTML runs in
+ *  this origin. Callers revoke the URL. */
+export async function mrTemplateStarterFileUrl(): Promise<string> {
+  const blob = await fetchBlob("/api/mr/report-templates/starter.html");
+  return URL.createObjectURL(new Blob([blob], { type: "application/octet-stream" }));
+}
 
 /** Download-report PDFs — the console panels rendered server-side in the same
  *  format. Returns an object URL ready for an <a download> click. */
@@ -2206,6 +2978,18 @@ export const mrLeadsPdfUrl = (month?: string) =>
   mrPdfBlobUrl(`/api/mr/lead-analysis/pdf${month ? `?month=${month}` : ""}`);
 
 /* ------------------------------ SEO agent (a2) ---------------------------- */
+
+/** One path segment from a value that may have come from the address bar —
+ *  the SEO workspace opens `#/w/seo/<brand>/…`, and that brand id reaches
+ *  these builders. `encodeURIComponent` keeps a `/` or `?` from adding
+ *  segments or a query. A bare `.` or `..` survives it, and the URL parser
+ *  resolves those as dot-segments even percent-encoded, so they are refused
+ *  outright. Every builder that uses this is `async`, so the refusal is a
+ *  rejected promise like any other failure, never a throw at the call site. */
+export function pathSegment(value: string): string {
+  if (value === "." || value === "..") throw new Error("That brand isn't in the SEO list.");
+  return encodeURIComponent(value);
+}
 
 export interface SeoBrand {
   id: string;
@@ -2235,6 +3019,9 @@ export interface SeoRunNums {
 export interface SeoBrandCard {
   brand: SeoBrand;
   gsc_connected?: boolean;
+  /** The brand's Search Console truth — absent on a backend older than the
+   *  console relay, where `gsc_connected` is all there is. */
+  gsc?: SeoGscStatus;
   headline?: string | null;
   last_run: {
     at: string;
@@ -2246,7 +3033,14 @@ export interface SeoBrandCard {
 }
 
 export interface SeoOverview {
-  sources: { gsc: boolean; serp: boolean };
+  sources: {
+    /** True only when some brand really has Search Console behind it. */
+    gsc: boolean;
+    /** Whether the Connect button can work on this server. Absent on an older
+     *  backend, where the connect flow could not finish — read as false. */
+    gsc_connect?: boolean;
+    serp: boolean;
+  };
   brands: SeoBrandCard[];
 }
 
@@ -2263,6 +3057,14 @@ export interface SeoTodo {
   position: number;
   impressions: number | null;
   status: SeoTodoStatus;
+  /** Site-review to-dos: content / structure / trust / other; page-advice
+   *  items: internal-links / cta. Absent on older runs. */
+  category?: string;
+  /** Every page this fix applies to — absent ([]) on older runs. */
+  pages?: string[];
+  /** "page-advice": one Fix-list item standing for advice the page rows used
+   *  to repeat. Absent on everything else. */
+  origin?: string;
 }
 
 export interface SeoTopic {
@@ -2284,6 +3086,17 @@ export interface SeoTopic {
   avoided?: boolean;
   /** Why this topic was avoided, e.g. "overlaps https://example.com/page" — null/absent when not avoided. */
   avoided_reason?: string | null;
+  /** For a Google suggestion, the seed it was suggested for — absent on runs
+   *  that predate it. */
+  from_seed?: string | null;
+  /** This keyword is also Fix-list item #n (1-based); the why-text says so. */
+  also_in_fix?: number | null;
+  /** A typed seed that overlaps an existing page: the page to refresh instead. */
+  refresh_url?: string | null;
+  /** For a typed seed we already rank top 3 for: "we rank #n", shown in place
+   *  of the difficulty chip. Field names provisional — both read. */
+  difficulty_label?: string | null;
+  own_rank?: number | null;
 }
 
 export interface SeoGaTotals {
@@ -2316,6 +3129,8 @@ export interface SeoRun {
   todos: SeoTodo[];
   topics: SeoTopic[];
   ga?: SeoGa | null;
+  /** Fixes cut from the list by its cap — absent (0) on older runs. */
+  todos_not_shown?: number;
 }
 
 export const seoOverview = (opts?: RequestOptions) =>
@@ -2324,6 +3139,16 @@ export const seoOverview = (opts?: RequestOptions) =>
 export interface SeoGscStatus {
   connected: boolean;
   property: string | null;
+  /** Who connected it and when — absent on a backend older than the relay. */
+  connected_by?: string | null;
+  connected_at?: string | null;
+  /** The property set for the shared service account, when one is. */
+  service_account_property?: string | null;
+  /** The latest run's summary is in Search Console mode. */
+  reading?: boolean;
+  /** A stored grant is for a different site than this brand's — `connected`
+   *  is then false. Absent (false) on older backends. */
+  mismatch?: boolean;
 }
 
 export interface SeoSiteIssue {
@@ -2332,6 +3157,34 @@ export interface SeoSiteIssue {
   action: string;
   priority: "high" | "medium" | "low";
   category: "content" | "structure" | "trust" | "other";
+  /** The crawled page the finding cites — absent on reviews stored before grounding. */
+  url?: string;
+}
+
+/** A missing topic that is already in the blog plan (`in_blog_plan`, 1-based)
+ *  is pointed at, not repeated. */
+export interface SeoMissingTopic {
+  topic?: string;
+  /** Read too, defensively. */
+  text?: string;
+  keyword?: string;
+  in_blog_plan?: number | null;
+}
+
+/** What the expert review's evidence check kept and threw away. */
+export interface SeoReviewGrounding {
+  kept?: number;
+  dropped?: {
+    reason: string;
+    insight: string;
+    detail: string;
+    /** invented-number: which text cited the figures — the finding itself
+     *  ("insight") or the evidence behind it ("evidence") — and which figures.
+     *  Absent on reviews stored before. */
+    field?: "insight" | "evidence";
+    numbers?: string[];
+    evidence?: string;
+  }[];
 }
 
 export interface SeoSiteReview {
@@ -2344,36 +3197,57 @@ export interface SeoSiteReview {
   suggested_seeds: string[];
   covered_topics: string[];
   missing_topics: string[];
+  /** The same topics, each with its 1-based place among the live blog-plan
+   *  topics (null: not in the plan). Absent on older backends. */
+  missing_topics_detail?: SeoMissingTopic[] | null;
   degraded: string[];
+  /** Null/absent on reviews stored before the evidence check existed. */
+  grounding?: SeoReviewGrounding | null;
 }
 
 export interface SeoPlanItem {
   source: string;
+  /** Kept for older consoles; a newer one shows `label` / the Fix-list link. */
   action: string;
   detail: string;
+  /** At most eight words. Absent on older backends. */
+  label?: string;
+  /** The Fix-list item this move is — null for keyword and audit moves. */
+  ref_todo_id?: string | null;
+  /** Its 1-based position in `run.todos`. */
+  ref_index?: number | null;
 }
 
-export const seoBrandDetail = (id: string, opts?: RequestOptions) =>
+export const seoBrandDetail = async (id: string, opts?: RequestOptions) =>
   getJson<{
     brand: SeoBrand;
     run: SeoRun | null;
     gsc?: SeoGscStatus;
     plan?: SeoPlanItem[];
     site_review?: SeoSiteReview | null;
-  }>(`/api/seo-geo/brands/${id}`, opts);
+  }>(`/api/seo-geo/brands/${pathSegment(id)}`, opts);
 
-export const seoAnalyzeSite = (brandId: string) =>
-  postJson<SeoSiteReview>(`/api/seo-geo/site-review/${brandId}`, {});
+export const seoAnalyzeSite = async (brandId: string) =>
+  postJson<SeoSiteReview>(`/api/seo-geo/site-review/${pathSegment(brandId)}`, {});
 
-export const seoOauthStart = (brandId: string) =>
-  getJson<{ url: string }>(`/api/seo-geo/oauth/start/${brandId}`);
+export const seoOauthStart = async (brandId: string) =>
+  getJson<{ url: string }>(`/api/seo-geo/oauth/start/${pathSegment(brandId)}`);
 
-export const seoOauthDisconnect = (brandId: string) =>
-  postJson<{ connected: boolean }>(`/api/seo-geo/oauth/disconnect/${brandId}`, {});
+/** Finish the Search Console connect with what Google sent back to
+ *  `/oauth/google`. The bearer ties the grant to this member; the state names
+ *  the brand. Refusals are coded under `detail` (`gsc_state_*` 400,
+ *  `gsc_scope_not_granted` / `gsc_no_property` 422, `gsc_exchange_failed` /
+ *  `gsc_google_unavailable` 502, `gsc_oauth_unconfigured` / `gsc_offline` 503)
+ *  with a `message` written for the reader. */
+export const seoOauthComplete = (code: string, state: string) =>
+  postJson<{ brand_id: string; gsc: SeoGscStatus }>("/api/seo-geo/oauth/complete", { code, state });
 
-export const seoRunBrand = (id: string) =>
+export const seoOauthDisconnect = async (brandId: string) =>
+  postJson<{ connected: boolean }>(`/api/seo-geo/oauth/disconnect/${pathSegment(brandId)}`, {});
+
+export const seoRunBrand = async (id: string) =>
   postJson<{ at: string; summary: SeoRunNums; degraded: string[]; todo_count: number; topic_count: number }>(
-    `/api/seo-geo/run/${id}`,
+    `/api/seo-geo/run/${pathSegment(id)}`,
     {},
   );
 
@@ -2381,11 +3255,11 @@ export const seoSaveBrand = (b: { id?: string; name: string; domain: string; gsc
   postJson<{ brands: SeoBrand[] }>("/api/seo-geo/brands", b);
 
 export async function seoDeleteBrand(id: string): Promise<{ brands: SeoBrand[] }> {
-  return deleteJson<{ brands: SeoBrand[] }>(`/api/seo-geo/brands/${id}`);
+  return deleteJson<{ brands: SeoBrand[] }>(`/api/seo-geo/brands/${pathSegment(id)}`);
 }
 
-export const seoSetTodoStatus = (brandId: string, todoId: string, status: SeoTodoStatus) =>
-  postJson<{ id: string; status: SeoTodoStatus }>(`/api/seo-geo/todos/${brandId}/${todoId}`, { status });
+export const seoSetTodoStatus = async (brandId: string, todoId: string, status: SeoTodoStatus) =>
+  postJson<{ id: string; status: SeoTodoStatus }>(`/api/seo-geo/todos/${pathSegment(brandId)}/${pathSegment(todoId)}`, { status });
 
 /* ------------------------ SEO agent: researcher layer --------------------- */
 
@@ -2445,7 +3319,10 @@ export interface SeoBrief {
   questions: string[];
   entities: string[];
   target_word_count: number;
+  /** May be empty: nothing is recommended without evidence. */
   schema_recommended: string[];
+  /** Why those types, or why none — absent ("") on older briefs. */
+  schema_note?: string;
   internal_links: string[];
   who_ranks: { domain: string; title: string; position: number }[];
   our_position: number | null;
@@ -2459,6 +3336,26 @@ export interface SeoAuditIssue {
   count: number;
   pages: string[];
   fix: string;
+  /** Which finding this is, for its evidence — absent (null) on older reports:
+   *  title-template, title-long, template-alt, page-alt, decorative-alt,
+   *  schema-error, schema-fit. */
+  kind?: string | null;
+  /** title-template: the shared ending and its length. */
+  suffix?: string;
+  suffix_chars?: number;
+  /** template-alt: the header/footer image sources. */
+  srcs?: string[];
+  /** page-alt: images per page; schema-error: the parse error per page. */
+  examples?: { page: string; srcs?: string[]; error?: string }[];
+  /** decorative-alt: information, not a defect — unscored. */
+  informational?: boolean;
+  images?: number;
+  /** schema-fit: the type, the reason it fits (said once), and the pages —
+   *  each with its own `reason` only where it differs, and FAQ pages with the
+   *  Q&A `pairs` counted. Older reports put a reason on every page. */
+  schema_type?: string;
+  reason?: string;
+  evidence?: { page: string; reason?: string; pairs?: number }[];
 }
 
 export interface SeoSiteCheck {
@@ -2494,22 +3391,22 @@ export interface SeoUpdatePlan {
   suggestions: string[];
 }
 
-export const seoKeywordLab = (brandId: string, opts?: RequestOptions) =>
-  getJson<{ lab: SeoKeywordLab | null }>(`/api/seo-geo/keywords/${brandId}`, opts);
+export const seoKeywordLab = async (brandId: string, opts?: RequestOptions) =>
+  getJson<{ lab: SeoKeywordLab | null }>(`/api/seo-geo/keywords/${pathSegment(brandId)}`, opts);
 
-export const seoRunKeywordLab = (brandId: string) =>
-  postJson<SeoKeywordLab>(`/api/seo-geo/keywords/${brandId}/run`, {});
+export const seoRunKeywordLab = async (brandId: string) =>
+  postJson<SeoKeywordLab>(`/api/seo-geo/keywords/${pathSegment(brandId)}/run`, {});
 
-export const seoCompetitors = (brandId: string, opts?: RequestOptions) =>
-  getJson<SeoCompetitors>(`/api/seo-geo/competitors/${brandId}`, opts);
+export const seoCompetitors = async (brandId: string, opts?: RequestOptions) =>
+  getJson<SeoCompetitors>(`/api/seo-geo/competitors/${pathSegment(brandId)}`, opts);
 
 export async function seoSetCompetitors(brandId: string, domains: string[]): Promise<{ tracked: string[] }> {
-  return putJson<{ tracked: string[] }>(`/api/seo-geo/competitors/${brandId}`, { domains });
+  return putJson<{ tracked: string[] }>(`/api/seo-geo/competitors/${pathSegment(brandId)}`, { domains });
 }
 
-export const seoTrackCompetitors = (brandId: string) =>
+export const seoTrackCompetitors = async (brandId: string) =>
   postJson<{ shifts: SeoRankShift[]; feed: Record<string, SeoSitemapEntry>; degraded: string[] }>(
-    `/api/seo-geo/competitors/${brandId}/track`,
+    `/api/seo-geo/competitors/${pathSegment(brandId)}/track`,
     {},
   );
 
@@ -2540,32 +3437,32 @@ export interface SeoCompetitorProfilesDoc {
   profiles: SeoCompetitorProfile[];
 }
 
-export const seoCompetitorProfiles = (brandId: string, opts?: RequestOptions) =>
-  getJson<{ profiles: SeoCompetitorProfilesDoc | null }>(`/api/seo-geo/competitors/${brandId}/profiles`, opts);
+export const seoCompetitorProfiles = async (brandId: string, opts?: RequestOptions) =>
+  getJson<{ profiles: SeoCompetitorProfilesDoc | null }>(`/api/seo-geo/competitors/${pathSegment(brandId)}/profiles`, opts);
 
-export const seoCompetitorProfilesRefresh = (brandId: string) =>
-  postJson<SeoCompetitorProfilesDoc>(`/api/seo-geo/competitors/${brandId}/profiles/refresh`, {});
+export const seoCompetitorProfilesRefresh = async (brandId: string) =>
+  postJson<SeoCompetitorProfilesDoc>(`/api/seo-geo/competitors/${pathSegment(brandId)}/profiles/refresh`, {});
 
-export const seoBriefs = (brandId: string, opts?: RequestOptions) =>
-  getJson<{ briefs: SeoBrief[] }>(`/api/seo-geo/briefs/${brandId}`, opts);
+export const seoBriefs = async (brandId: string, opts?: RequestOptions) =>
+  getJson<{ briefs: SeoBrief[] }>(`/api/seo-geo/briefs/${pathSegment(brandId)}`, opts);
 
-export const seoBuildBrief = (brandId: string, keyword: string) =>
-  postJson<SeoBrief>(`/api/seo-geo/briefs/${brandId}`, { keyword });
+export const seoBuildBrief = async (brandId: string, keyword: string) =>
+  postJson<SeoBrief>(`/api/seo-geo/briefs/${pathSegment(brandId)}`, { keyword });
 
-export const seoAuditReport = (brandId: string, opts?: RequestOptions) =>
-  getJson<{ report: SeoAuditReport | null }>(`/api/seo-geo/audit/${brandId}`, opts);
+export const seoAuditReport = async (brandId: string, opts?: RequestOptions) =>
+  getJson<{ report: SeoAuditReport | null }>(`/api/seo-geo/audit/${pathSegment(brandId)}`, opts);
 
-export const seoRunAudit = (brandId: string) =>
-  postJson<SeoAuditReport>(`/api/seo-geo/audit/${brandId}/run`, {});
+export const seoRunAudit = async (brandId: string) =>
+  postJson<SeoAuditReport>(`/api/seo-geo/audit/${pathSegment(brandId)}/run`, {});
 
-export const seoDraftScore = (brandId: string, text: string, keyword: string) =>
-  postJson<SeoDraftScore>(`/api/seo-geo/draft-score/${brandId}`, { text, keyword });
+export const seoDraftScore = async (brandId: string, text: string, keyword: string) =>
+  postJson<SeoDraftScore>(`/api/seo-geo/draft-score/${pathSegment(brandId)}`, { text, keyword });
 
-export const seoUpdatePlan = (brandId: string, page: string) =>
-  postJson<SeoUpdatePlan>(`/api/seo-geo/update-plan/${brandId}`, { page });
+export const seoUpdatePlan = async (brandId: string, page: string) =>
+  postJson<SeoUpdatePlan>(`/api/seo-geo/update-plan/${pathSegment(brandId)}`, { page });
 
-export const seoAsk = (brandId: string, question: string) =>
-  postJson<{ question: string; answer: string }>(`/api/seo-geo/ask/${brandId}`, { question });
+export const seoAsk = async (brandId: string, question: string) =>
+  postJson<{ question: string; answer: string }>(`/api/seo-geo/ask/${pathSegment(brandId)}`, { question });
 
 /* ---------------------------------------------------------------- blog writer (a9) */
 
@@ -2654,6 +3551,10 @@ export interface BwRunSummary {
   topic: string;
   created: string;
   status: string;
+  /** Who started the run. Empty on the two pre-ownership legacy rows. */
+  user_id?: string;
+  /** The author's display name, on an admin's list only. */
+  by?: string;
 }
 
 export interface BwRun {
@@ -2663,6 +3564,8 @@ export interface BwRun {
   domain: string;
   topic: string;
   notes: string;
+  /** Who started the run. Empty on the two pre-ownership legacy runs. */
+  user_id?: string;
   created: string;
   status: "research" | "saturated" | "capped";
   rounds: BwRound[];
@@ -2704,6 +3607,435 @@ export async function bwExport(id: string, format: BwExportFormat): Promise<Blob
   return fetchBlob(`/api/blog/runs/${id}/export?format=${format}`, { method: "GET" });
 }
 
+/* ---------------------------------------------------------------- PR writer (a13) */
+// The contract is `docs/pr-writer-api.md`; these types are its §4 as serialised.
+// Every reply is passed through `normaliseRun` / `normaliseSummary`
+// (components/hub/work/pr.ts) before a screen reads it, because Vercel and
+// Cloud Run deploy at different times and a field added on one side must read
+// as its default on the other.
+
+export interface PrUserRef { id: string; name: string }
+export type PrStepId = "intake" | "screen" | "research" | "draft" | "package" | "notes";
+export type PrStepState = "pending" | "running" | "done" | "partial" | "failed";
+export type PrRole = "owner" | "comms_lead" | "brand_owner" | "legal" | "fallback_admin" | "participant";
+export type PrContentType =
+  | "press_release" | "media_advisory" | "product_launch" | "partnership"
+  | "milestone" | "award" | "event" | "thought_leadership";
+export type PrRunStatus =
+  | "writing" | "needs_details" | "escalated" | "step_failed" | "draft"
+  | "in_review" | "changes_asked" | "approved" | "withdrawn" | "closed";
+export type PrNeedsYou = "details" | "clearance" | "sign_off" | null;
+export type PrPackageSection = "seo" | "distribution" | "snippets" | "reviewer_notes";
+export type PrSectionState = "pending" | "done" | "failed";
+
+export interface PrStep {
+  id: PrStepId;
+  state: PrStepState;
+  started_at: string | null;
+  finished_at: string | null;
+  /** Per step (contract §4): intake {content_type, content_type_label,
+   *  audience}, screen {escalated, category}, research {sources_read,
+   *  facts_found, partial, sources, notes}, draft {words, quotes_pending},
+   *  package {sections}, notes {notes}. Read through `pr.ts`, with defaults. */
+  result: Record<string, unknown> | null;
+  error: { code: string; message: string; at: string; attempts: number } | null;
+}
+
+export interface PrParticipant {
+  user: PrUserRef;
+  roles: PrRole[];
+  added_by: PrUserRef | null;
+  added_at: string;
+}
+
+export interface PrCan {
+  run_steps: boolean;
+  answer_clarify: boolean;
+  add_escalation_note: boolean;
+  withdraw: boolean;
+  clear_escalation: boolean;
+  keep_paused: boolean;
+  close_escalation: boolean;
+  /** Also covers verify and remove claim. */
+  revise: boolean;
+  send_for_review: boolean;
+  record_quote_approval: boolean;
+  approve: boolean;
+  add_people: boolean;
+  export: boolean;
+}
+
+export interface PrVersionSummary {
+  version: string;
+  created_at: string;
+  created_by: PrUserRef | null;
+  kind: "draft" | "revision" | "claim_removed" | "verification" | "review_lock";
+  what_changed: string;
+  quote_resets: { quote_id: string; speaker_name: string }[];
+  locked: boolean;
+  locked_at: string | null;
+}
+
+export interface PrBlock {
+  /** "release_line" | "headline" | "subheadline" | "dateline" | "b1"… |
+   *  "boilerplate-1" | "media_contact" | "end". */
+  id: string;
+  /** Those, or a body kind: lede, context, quote, detail, cta… */
+  kind: string;
+  text: string;
+  /** Only body blocks (b1…) can be revised. */
+  revisable: boolean;
+  quote_id: string | null;
+  claim_ids: string[];
+  cites: string[];
+  last_comment: string | null;
+}
+
+export interface PrClaim {
+  id: string;
+  n: number;
+  text: string;
+  /** "" for a placeholder outside a body block. */
+  block_id: string;
+  /** The text is a `[VERIFY: …]` token: Mark verified needs a `value`. */
+  placeholder: boolean;
+  source: { kind: "brief" | "brand_card" | "newsroom" | "web" | "reviewer" | "none"; label: string; url: string | null; date: string | null };
+  date_checked: string | null;
+  status: "sourced" | "needs_confirmation" | "verified" | "removed";
+  status_reason: string;
+  owner_to_confirm: string | null;
+  verified: { by: PrUserRef; note: string; at: string } | null;
+}
+
+export interface PrQuote {
+  /** The quote's block id. */
+  id: string;
+  block_id: string;
+  speaker_name: string;
+  speaker_title: string;
+  organization: string | null;
+  text: string;
+  /** Sent back when recording an approval, so it binds to this text. */
+  text_hash: string;
+  approval: { state: "pending" | "approved"; recorded_by: PrUserRef | null; evidence: string | null; at: string | null };
+  reset_in_version: string | null;
+}
+
+export interface PrMarker {
+  id: string;
+  kind: "verify" | "missing" | "quote_pending";
+  block_id: string;
+  token: string;
+  label: string;
+  claim_id: string | null;
+  quote_id: string | null;
+  resolved: boolean;
+}
+
+export interface PrVersion extends PrVersionSummary {
+  headlines: { text: string; chars: number; recommended: boolean }[];
+  subheadline: { recommended: string; alternate: string };
+  news_angle: string;
+  blocks: PrBlock[];
+  claims: PrClaim[];
+  quotes: PrQuote[];
+  markers: PrMarker[];
+}
+
+export type PrClarifyKey = "why_now" | "audience" | "key_facts" | "spokespeople" | "release_timing" | "partner_details";
+
+export interface PrClarify {
+  state: "open" | "answered" | "skipped";
+  fields: { key: PrClarifyKey; label: string; guess: string | null; answer: string | null }[];
+  content_type: { value: PrContentType; guessed: boolean; options: { value: PrContentType; label: string }[] };
+  answered_at: string | null;
+}
+
+export type PrEscalationNoteKind = "requester" | "keep_paused" | "clear" | "close" | "withdraw";
+
+export interface PrEscalation {
+  state: "paused" | "cleared" | "closed" | "withdrawn";
+  category: string;
+  category_label: string;
+  excerpt: string;
+  /** The screen's one-sentence reason. */
+  reason: string;
+  raised_at: string | null;
+  clearer: { role: "legal" | "comms_lead" | "fallback_admin"; user: PrUserRef | null };
+  notes: { kind: PrEscalationNoteKind; by: PrUserRef; at: string; text: string }[];
+}
+
+export interface PrSignoffRow {
+  id: string;
+  kind: "role" | "quote";
+  label: string;
+  assignee: PrUserRef | null;
+  fallback: boolean;
+  unassigned: boolean;
+  state: "waiting" | "signed_off" | "changes_asked" | "pending" | "approved";
+  version: string | null;
+  by: PrUserRef | null;
+  at: string | null;
+  note: string | null;
+  viewer_can_act: boolean;
+}
+
+export interface PrBlockers { verify: number; missing: number; pending_quotes: number }
+
+export interface PrSignoffs {
+  version: string | null;
+  rows: PrSignoffRow[];
+  summary: { signed: number; total: number };
+  blockers: PrBlockers;
+  approved: boolean;
+  can_approve: boolean;
+}
+
+export interface PrPackage {
+  based_on_version: string;
+  sections: Record<PrPackageSection, { state: PrSectionState; error: string | null }>;
+  seo: {
+    seo_title: string; meta_description: string; slug: string;
+    internal_links: { url: string; anchor: string }[];
+    external_link: { url: string; why: string } | null;
+    images: { description: string; alt_text: string }[];
+    hashtags: string[]; social_summary: string;
+    primary_keyword: string; secondary_keywords: string[];
+  } | null;
+  distribution: {
+    channels: { channel: string; why: string; outlet_examples: string[]; timing: string; pitch_angle: string; reporter_beat: string }[];
+    wire: { recommended: boolean; circuit: string; timing: string; notes: string };
+    embargo_notes: string;
+  } | null;
+  snippets: { linkedin_post: string; social_summary: string; reporter_pitch: string } | null;
+  reviewer_notes: { kind: "assumption" | "open_question" | "risk" | "checklist"; text: string }[] | null;
+}
+
+export interface PrRun {
+  id: string;
+  brand_id: string;
+  brand_name: string;
+  brand_domain: string;
+  has_card: boolean;
+  news: string;
+  facts: string;
+  owner: PrUserRef;
+  created_at: string;
+  updated_at: string;
+  status: PrRunStatus;
+  next_step: PrStepId | null;
+  steps: PrStep[];
+  content_type: PrContentType | null;
+  content_type_label: string | null;
+  audience: string | null;
+  clarify: PrClarify | null;
+  escalation: PrEscalation | null;
+  reviewers: { comms_lead: PrUserRef | null; brand_owner: PrUserRef | null; legal: PrUserRef | null };
+  fallback_admins: PrUserRef[];
+  participants: PrParticipant[];
+  viewer_role: PrRole;
+  viewer_roles: PrRole[];
+  needs_you: PrNeedsYou;
+  can: PrCan;
+  current_version: string | null;
+  versions: PrVersionSummary[];
+  draft: PrVersion | null;
+  markers: PrBlockers;
+  signoffs: PrSignoffs;
+  package: PrPackage | null;
+}
+
+export interface PrRunSummary {
+  id: string;
+  brand_id: string;
+  brand_name: string;
+  news: string;
+  headline: string | null;
+  content_type_label: string | null;
+  owner: PrUserRef;
+  is_owner: boolean;
+  created_at: string;
+  updated_at: string;
+  status: PrRunStatus;
+  next_step: PrStepId | null;
+  running_step: PrStepId | null;
+  failed_step: PrStepId | null;
+  current_version: string | null;
+  signoff_summary: { signed: number; total: number } | null;
+  needs_you: PrNeedsYou;
+  viewer_role: PrRole;
+}
+
+export interface PrBrand {
+  id: string;
+  name: string;
+  domain: string;
+  has_card: boolean;
+  card_sections_complete: number;
+  card_sections_total: number;
+}
+
+export type PrCardSection = "reviewers" | "identity" | "boilerplate" | "messaging" | "proof_points"
+  | "spokespeople" | "product_names" | "avoid" | "media_contact" | "press_kit" | "keywords";
+
+export interface PrBrandCard {
+  reviewers: { comms_lead: PrUserRef | null; brand_owner: PrUserRef | null; legal: PrUserRef | null };
+  identity: { legal_name: string; short_name: string; website: string; newsroom_url: string;
+    hq_city: string; hq_state: string; dateline: string };
+  boilerplate: { text: string; approved_by: string; approved_on: string | null;
+    changed_by: PrUserRef | null; changed_at: string | null };
+  messaging: { mission: string; positioning: string; key_messages: string[] };
+  proof_points: { claim: string; source: string; date: string }[];
+  spokespeople: { name: string; title: string; topics: string; quote_style: string; approval_contact: string }[];
+  product_names: string[];
+  avoid: { words: string[]; competitor_policy: string };
+  media_contact: { name: string; title: string; email: string; phone: string };
+  press_kit: { label: string; url: string }[];
+  keywords: string[];
+}
+
+export type PrBrandCardInput = Omit<PrBrandCard, "reviewers" | "boilerplate"> & {
+  reviewers: { comms_lead: string | null; brand_owner: string | null; legal: string | null };
+  boilerplate: { text: string };
+};
+
+export interface PrBrandCardResponse {
+  brand_id: string;
+  brand_name: string;
+  exists: boolean;
+  revision: number;
+  updated_at: string | null;
+  updated_by: PrUserRef | null;
+  can_edit: boolean;
+  /** Only an admin named by exact address may change who reviews. Everyone
+   *  else sends the current reviewer ids back unchanged. */
+  can_edit_reviewers: boolean;
+  sections: Partial<Record<PrCardSection, boolean>>;
+  card: PrBrandCard | null;
+}
+
+export interface PrMember { id: string; name: string; email: string }
+
+/** `POST /brands/{id}/card/suggest`: a draft of the card read off the brand's
+ *  public pages. Nothing is saved by it; the editor merges it into the form
+ *  and the reader saves through the ordinary PUT. Reviewers are never
+ *  suggested, and an omitted section means nothing was found. */
+export type PrSuggestConfidence = "high" | "medium" | "low";
+export type PrSuggestSection = Exclude<PrCardSection, "reviewers">;
+export interface PrCardSuggestionRaw {
+  /** The section's value in the card's own shape (contract §5). */
+  value: unknown;
+  /** Page URLs from `read_pages` whose text supports the value. */
+  sources: string[];
+  /** high = verbatim on the page; medium = paraphrase; low = weak overlap. */
+  confidence: PrSuggestConfidence;
+  note: string | null;
+}
+export interface PrCardSuggestResponse {
+  brand_id: string;
+  generated_at: string;
+  /** Exactly the pages read, in order. */
+  read_pages: { url: string; title: string }[];
+  /** Keyed by the card's section keys; an absent key = nothing found. */
+  suggestions: Partial<Record<PrSuggestSection, PrCardSuggestionRaw>>;
+}
+
+export type PrExportFormat = "docx" | "md";
+export type PrEscalationAction = "clear" | "keep-paused" | "close" | "withdraw" | "notes";
+
+const prRunPath = (runId: string) => `/api/pr/runs/${pathSegment(runId)}`;
+
+export const prBrands = async (opts?: RequestOptions) =>
+  getJson<{ brands: PrBrand[] }>("/api/pr/brands", opts);
+
+export const prCard = async (brandId: string, opts?: RequestOptions) =>
+  getJson<PrBrandCardResponse>(`/api/pr/brands/${pathSegment(brandId)}/card`, opts);
+
+export const prSaveCard = async (
+  brandId: string,
+  body: { base_revision: number; card: PrBrandCardInput; boilerplate_approval?: { approved_by: string; approved_on: string } },
+) => putJson<PrBrandCardResponse>(`/api/pr/brands/${pathSegment(brandId)}/card`, body);
+
+export const prSuggestCard = async (brandId: string, opts?: RequestOptions) =>
+  postJson<PrCardSuggestResponse>(`/api/pr/brands/${pathSegment(brandId)}/card/suggest`, {}, opts);
+
+export const prMembers = async (opts?: RequestOptions) =>
+  getJson<{ members: PrMember[] }>("/api/pr/members", opts);
+
+export const prRuns = async (brandId?: string, opts?: RequestOptions) =>
+  getJson<{ runs: PrRunSummary[] }>(
+    brandId ? `/api/pr/runs?brand_id=${encodeURIComponent(brandId)}` : "/api/pr/runs",
+    opts,
+  );
+
+/** Runs intake and screen before it answers (up to two model calls), so it
+ *  rides the slow deadline. There is no idempotency token: the callers keep
+ *  their button disabled while this is in flight. */
+export const prCreateRun = async (body: { brand_id: string; news: string; facts?: string }) =>
+  postJson<PrRun>("/api/pr/runs", body);
+
+export const prRun = async (runId: string, opts?: RequestOptions) => getJson<PrRun>(prRunPath(runId), opts);
+
+export const prVersion = async (runId: string, version: string, opts?: RequestOptions) =>
+  getJson<PrVersion>(`${prRunPath(runId)}/versions/${pathSegment(version)}`, opts);
+
+export const prStep = async (runId: string, step: PrStepId) =>
+  postJson<PrRun>(`${prRunPath(runId)}/steps/${pathSegment(step)}`, {});
+
+export const prClarify = async (
+  runId: string,
+  body: { mode: "answers" | "placeholders"; answers?: Partial<Record<PrClarifyKey, string>>; content_type?: PrContentType },
+) => postJson<PrRun>(`${prRunPath(runId)}/clarify`, body);
+
+/** The five escalation writes share one shape: a note (optional only on
+ *  withdraw), and the fresh run back. */
+export const prEscalation = async (runId: string, action: PrEscalationAction, note: string) =>
+  postJson<PrRun>(`${prRunPath(runId)}/escalation/${action}`, note || action !== "withdraw" ? { note } : {});
+
+export const prRevise = async (runId: string, blockId: string, comment: string, version: string) =>
+  postJson<PrRun>(`${prRunPath(runId)}/blocks/${pathSegment(blockId)}/revise`, { comment, version });
+
+/** Writes a new version. A `[VERIFY: x]` placeholder needs the confirmed
+ *  `value`, which replaces the token wherever it is printed. */
+export const prVerifyClaim = async (runId: string, claimId: string, body: { version: string; note: string; value?: string }) =>
+  postJson<PrRun>(`${prRunPath(runId)}/claims/${pathSegment(claimId)}/verify`, body);
+
+export const prRemoveClaim = async (runId: string, claimId: string, version: string) =>
+  postJson<PrRun>(`${prRunPath(runId)}/claims/${pathSegment(claimId)}/remove`, { version });
+
+export const prSendForReview = async (runId: string, version: string) =>
+  postJson<PrRun>(`${prRunPath(runId)}/review`, { version });
+
+export const prSignOff = async (runId: string, rowId: string, version: string) =>
+  postJson<PrRun>(`${prRunPath(runId)}/signoffs/${pathSegment(rowId)}/sign-off`, { version });
+
+export const prAskChanges = async (runId: string, rowId: string, version: string, note: string) =>
+  postJson<PrRun>(`${prRunPath(runId)}/signoffs/${pathSegment(rowId)}/ask-changes`, { version, note });
+
+/** The comms lead's explicit "Mark approved" — the only way a run becomes
+ *  `approved`. `409 approval_blocked` carries `blockers: string[]`. */
+export const prApprove = async (runId: string, version: string) =>
+  postJson<PrRun>(`${prRunPath(runId)}/approve`, { version });
+
+export const prRecordQuote = async (runId: string, quoteId: string, evidence: string, textHash: string) =>
+  postJson<PrRun>(`${prRunPath(runId)}/quotes/${pathSegment(quoteId)}/approval`, { evidence, text_hash: textHash });
+
+export const prAddPeople = async (runId: string, userIds: string[]) =>
+  postJson<PrRun>(`${prRunPath(runId)}/participants`, { user_ids: userIds });
+
+/** The export is a file. The backend names it (`Content-Disposition`, the
+ *  blueprint naming); `filename` is null when the header did not come
+ *  through, and the caller falls back to a name of its own. */
+export async function prExport(
+  runId: string,
+  format: PrExportFormat,
+  version?: string,
+): Promise<{ blob: Blob; filename: string | null }> {
+  const q = new URLSearchParams({ format });
+  if (version) q.set("v", version);
+  return fetchFile(`${prRunPath(runId)}/export?${q.toString()}`, { method: "GET" });
+}
+
 /* --------------------------- SEO agent: Pages ------------------------------ */
 // Per-page traffic + crawl intel: where analytics and the site crawl disagree,
 // what's underperforming, and what to do about each page.
@@ -2729,7 +4061,22 @@ export interface SeoPageIntel {
    *  slice + successful call). Older persisted docs lack the field — falsy is the
    *  honest default ("Rule:"), never assume AI wrote it. */
   ai?: boolean;
+  /** Where `recommendation` came from; absent reads as "rule". "flags" means
+   *  `recommendation` is empty on purpose — the chips are the message. */
+  rec_source?: "ai" | "rule" | "flags";
+  /** The row's one-word verdict when `rec_source` is "flags": "healthy",
+   *  "thin-content", "meta-long", "not-crawled" — more may come. Not part of
+   *  `flags`. Absent (null) on older docs. */
+  rec_chip?: string | null;
+  /** What the AI line is about (title, meta, internal-links, cta, …). */
+  rec_category?: string | null;
   word_count: number;
+}
+
+/** AI page advice the evidence check kept and threw away. */
+export interface SeoPagesGrounding {
+  kept?: number;
+  dropped?: { path: string; reason: string; recommendation: string; detail: string }[];
 }
 
 export interface SeoPagesDoc {
@@ -2737,14 +4084,19 @@ export interface SeoPagesDoc {
   at: string;
   ai: boolean;
   notes: string[];
+  /** Absent on docs built before the evidence check. */
+  grounding?: SeoPagesGrounding;
+  /** Advice that moved off the rows to one Fix-list item per category.
+   *  `todo_id` null: the item is the run's page-advice to-do of that category. */
+  fix_items?: { category: string; paths: string[]; todo_id: string | null }[];
   pages: SeoPageIntel[];
 }
 
-export const seoPages = (id: string, opts?: RequestOptions) =>
-  getJson<{ pages: SeoPagesDoc | null }>(`/api/seo-geo/pages/${id}`, opts);
+export const seoPages = async (id: string, opts?: RequestOptions) =>
+  getJson<{ pages: SeoPagesDoc | null }>(`/api/seo-geo/pages/${pathSegment(id)}`, opts);
 
-export const seoPagesRefresh = (id: string) =>
-  postJson<SeoPagesDoc>(`/api/seo-geo/pages/${id}/refresh`, {});
+export const seoPagesRefresh = async (id: string) =>
+  postJson<SeoPagesDoc>(`/api/seo-geo/pages/${pathSegment(id)}/refresh`, {});
 
 /* ---- GEO agent (a10): AI answer visibility ---- */
 
@@ -3715,6 +5067,98 @@ export interface IssuesPayload {
 export const getIssues = (req?: RequestOptions) =>
   getJson<IssuesPayload>("/api/issues", req);
 
+/* ------------- Asks (feedback, problems and agent requests) ------------- */
+/* What people send from the console's three forms. Anyone signed in can file
+   one; the inbox and its status changes are admin-only. */
+
+export type AskKind = "feedback" | "issue" | "agent";
+export type AskStatus = "new" | "seen" | "done";
+
+/** The body of `POST /api/asks`. `note` is the text every kind carries; the
+ *  rest belong to one kind each. `page` is the hash the form was opened from. */
+export interface AskBody {
+  kind: AskKind;
+  note?: string;
+  where?: string;
+  name?: string;
+  job?: string;
+  gets?: string;
+  cadence?: string;
+  page?: string;
+}
+
+export interface Ask {
+  id: string;
+  kind: AskKind;
+  /** The form's fields as sent — `note`, `where`, `name`, `job`, `gets`, `cadence`. */
+  fields: Record<string, string>;
+  from: { user_id: string; email: string; name: string };
+  page: string;
+  status: AskStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AskList {
+  /** Newest first. */
+  asks: Ask[];
+  total: number;
+  /** How many are still `new` — the rail badge's figure. */
+  new: number;
+}
+
+/** What the backend actually sent. Every field optional, the same deploy-skew
+ *  rule as `RawBrandSummary`: the console reads a new field with a default. */
+type RawAsk = Partial<Omit<Ask, "from" | "fields">> & {
+  fields?: Record<string, unknown>;
+  from?: Partial<Ask["from"]>;
+};
+
+const ASK_KINDS: readonly AskKind[] = ["feedback", "issue", "agent"];
+const ASK_STATUSES: readonly AskStatus[] = ["new", "seen", "done"];
+
+const ask = (raw: RawAsk): Ask => {
+  const fields: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw.fields ?? {})) {
+    if (typeof v === "string") fields[k] = v;
+  }
+  return {
+    id: raw.id ?? "",
+    kind: ASK_KINDS.includes(raw.kind as AskKind) ? (raw.kind as AskKind) : "feedback",
+    fields,
+    from: { user_id: raw.from?.user_id ?? "", email: raw.from?.email ?? "", name: raw.from?.name ?? "" },
+    page: raw.page ?? "",
+    status: ASK_STATUSES.includes(raw.status as AskStatus) ? (raw.status as AskStatus) : "new",
+    created_at: raw.created_at ?? "",
+    updated_at: raw.updated_at ?? raw.created_at ?? "",
+  };
+};
+
+/** 201 `{id, created_at}`; 422 when the text is missing; 502 on a failed write. */
+export const submitAsk = (body: AskBody) =>
+  postJson<{ id: string; created_at: string }>("/api/asks", body);
+
+/** Admin only. Newest first; `limit` caps the rows, not `total` or `new`. */
+export async function listAsks(
+  status: "all" | "new" = "all",
+  limit = 200,
+  opts?: RequestOptions,
+): Promise<AskList> {
+  const raw = await getJson<{ asks?: RawAsk[]; total?: number; new?: number }>(
+    `/api/admin/asks?status=${status}&limit=${limit}`, opts,
+  );
+  const asks = (raw.asks ?? []).map(ask).filter((a) => a.id);
+  return {
+    asks,
+    total: raw.total ?? asks.length,
+    new: raw.new ?? asks.filter((a) => a.status === "new").length,
+  };
+}
+
+/** Admin only. Answers with the updated ask. */
+export const setAskStatus = (id: string, status: AskStatus) =>
+  postJson<RawAsk>(`/api/admin/asks/${encodeURIComponent(id)}/status`, { status }).then(ask);
+
 /* ------------- Schedule (the cron jobs that drive the agents) ------------ */
 
 export interface CronSchedule { cron: string; timezone: string }
@@ -3753,56 +5197,6 @@ export interface CronJobsPayload {
 
 export const getCronJobs = (req?: RequestOptions) =>
   getJson<CronJobsPayload>("/api/cron/jobs", req);
-
-/* ------------- Agent health (the Agents panel's run figures) ------------- */
-
-export interface AgentHealthModel {
-  id: string | null;
-  name: string | null;
-  /** Where the effective model came from: a per-agent override, the workspace
-   *  default, or the environment. Null when nothing could say. */
-  source: "agent" | "global" | "env" | null;
-}
-
-export interface AgentHealthError {
-  at: string;
-  message: string;
-}
-
-export interface AgentHealthUser {
-  id: string;
-  name: string;
-}
-
-/** One specialist's record over the payload's window. Workspace-shared: every
- *  signed-in reader sees the same figures. `success_rate` is never rendered —
- *  the panel's sentences are built from `runs` / `ok` / `errors` directly, so
- *  the words can never disagree with the figures they came from. */
-export interface AgentHealth {
-  id: string;
-  label: string;
-  model: AgentHealthModel;
-  runs: number;
-  ok: number;
-  errors: number;
-  success_rate: number | null;
-  last_run_at: string | null;
-  last_error: AgentHealthError | null;
-  /** The last three attempts in the window all failed. */
-  recent_failing: boolean;
-  users_count: number;
-  /** Names always non-empty; capped at 10 — `users_count` carries the rest. */
-  users: AgentHealthUser[];
-}
-
-export interface AgentsHealthPayload {
-  generated_at: string;
-  window_days: number;
-  agents: AgentHealth[];
-}
-
-export const getAgentsHealth = (req?: RequestOptions) =>
-  getJson<AgentsHealthPayload>("/api/agents/health", req);
 
 /* ------------- Inbox Triage (a12): Gmail to a sheet, read-only ----------- */
 
@@ -3848,9 +5242,11 @@ export interface InboxStatus {
     /** The backend's own sentence, present when `ordering` is `blocked`. */
     ordering_note?: string | null;
   };
-  /** The first pass over the last 90 days. `total` is null until it is known. */
+  /** The first pass over the last 90 days. `total` is null until it is known;
+   *  `state` is null for an account that has never connected Gmail (the
+   *  backend has no backfill document to read a state from yet). */
   backfill: {
-    state: "not_started" | "running" | "done";
+    state: "not_started" | "running" | "done" | null;
     done: number;
     total: number | null;
   };

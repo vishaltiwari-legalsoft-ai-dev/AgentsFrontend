@@ -70,6 +70,16 @@ export const DEADLINE_RULES: readonly DeadlineRule[] = [
   // Blog writer: deep research, drafting, visual prompts, site inventory.
   { pattern: /^\/api\/blog\/runs\/[^/]+\/(research\/step|draft|visuals|export)$/, ms: SLOW_TIMEOUT_MS },
   { pattern: /^\/api\/blog\/brands\/[^/]+\/(inventory|voice)$/, ms: SLOW_TIMEOUT_MS },
+  // PR writer: creating a run runs intake and screen before it answers; a
+  // step, a block revision and a claim removal are model work; the export
+  // builds a .docx. The backend answers within ~270 s (under the relay's 300 s
+  // cut); the default 90 s would cut a healthy call off and report a failure
+  // the backend never had. Listing the drafts (GET) stays on the default.
+  { pattern: /^\/api\/pr\/runs$/, methods: ["POST"], ms: SLOW_TIMEOUT_MS },
+  { pattern: /^\/api\/pr\/runs\/[^/]+\/(steps\/[^/]+|blocks\/[^/]+\/revise|claims\/[^/]+\/remove|export)$/, ms: SLOW_TIMEOUT_MS },
+  // Suggesting a brand card reads the brand's public pages and runs a model
+  // over them in one request; reading or saving the card stays on the default.
+  { pattern: /^\/api\/pr\/brands\/[^/]+\/card\/suggest$/, methods: ["POST"], ms: SLOW_TIMEOUT_MS },
   // SEO: analysis runs, crawls, SERP-backed research.
   { pattern: /^\/api\/seo-geo\/(run|site-review)\//, ms: SLOW_TIMEOUT_MS },
   { pattern: /^\/api\/seo-geo\/(audit|keywords)\/[^/]+\/run$/, ms: SLOW_TIMEOUT_MS },
@@ -85,6 +95,9 @@ export const DEADLINE_RULES: readonly DeadlineRule[] = [
   { pattern: /^\/api\/mr\/(ingest|ingest-pdf|ingest-sheet|ask)$/, ms: SLOW_TIMEOUT_MS },
   { pattern: /^\/api\/mr\/(snapshots\/capture|workbook\/scan)$/, ms: SLOW_TIMEOUT_MS },
   { pattern: /^\/api\/mr\/reports\//, ms: SLOW_TIMEOUT_MS },
+  // Reading a sample report for a team template is one vision-model call, and
+  // the backend gives the reader 150 seconds on its own — past the default.
+  { pattern: /^\/api\/mr\/report-templates\/extract$/, methods: ["POST"], ms: SLOW_TIMEOUT_MS },
   // The board report writes no narrative, so it makes no model call — but it
   // loads the whole dataset like the campaign kinds do and then scans this
   // workspace's runs for one already keyed to the same capture. Same budget,

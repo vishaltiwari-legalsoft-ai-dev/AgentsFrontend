@@ -31,6 +31,9 @@ export interface WorkSubject {
   name: string;
   /** Something is running on it right now. */
   busy?: boolean;
+  /** A muted figure beside the name in the subject picker ("3 drafts").
+   *  Absent until known — a blank says less than a guessed zero. */
+  note?: string;
 }
 
 /** One section of a workspace, as the rail needs it. `count` of `null` means
@@ -52,6 +55,9 @@ export interface WorkSection {
 export interface WorkNav {
   agentId: string;
   subjects: WorkSubject[];
+  /** What one subject is called in the picker's label and search — "Brand"
+   *  unless the workspace says otherwise. */
+  subjectNoun?: string;
   subject: string;
   sections: WorkSection[];
   section: string;
@@ -96,10 +102,15 @@ export function useHub(): HubContextValue {
  *  panel and its sentence leaves with it.
  */
 export function useHeadline(sub: string, title?: string): void {
-  const { setHead } = useHub();
+  const { setHead, route } = useHub();
+  // `route` is a dependency on purpose. Every route change blanks the header
+  // in the same update (`applyRoute` in HubApp), so a panel that stays
+  // mounted across it — a workspace moving between its sections or brands —
+  // has to say its line again even when the line came out the same as before
+  // the move; keyed on the text alone, the header stayed blank.
   useEffect(() => {
     setHead({ sub, title });
-  }, [sub, title, setHead]);
+  }, [sub, title, setHead, route]);
 }
 
 
@@ -109,8 +120,8 @@ export function useHeadline(sub: string, title?: string): void {
 export function useWorkNav(nav: WorkNav | null): void {
   const { setWorkNav } = useHub();
   const key = nav
-    ? JSON.stringify([nav.agentId, nav.subject, nav.section,
-        nav.subjects.map((s) => [s.id, s.ab, s.name, !!s.busy]),
+    ? JSON.stringify([nav.agentId, nav.subject, nav.section, nav.subjectNoun ?? null,
+        nav.subjects.map((s) => [s.id, s.ab, s.name, !!s.busy, s.note ?? null]),
         nav.sections.map((s) => [s.id, s.label, s.icon, s.count ?? null])])
     : null;
   useEffect(() => {

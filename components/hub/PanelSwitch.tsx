@@ -19,7 +19,7 @@ import { HomeView } from "./panels/HomeView";
 import { IssuesView } from "./panels/IssuesView";
 import { AgentsView } from "./panels/AgentsView";
 import { RunsView } from "./panels/RunsView";
-import { LibraryView } from "./panels/LibraryView";
+import { BrandsView } from "./panels/BrandsView";
 import { ModelsView } from "./panels/ModelsView";
 import { IntegrationsView } from "./panels/IntegrationsView";
 import { ScheduleView } from "./panels/ScheduleView";
@@ -28,13 +28,17 @@ import { AdminView } from "./panels/AdminView";
 import { GeoWorkspace } from "./work/GeoWorkspace";
 import { MrWorkspace } from "./work/MrWorkspace";
 import { InboxWorkspace } from "./work/InboxWorkspace";
+import { SeoWorkspace } from "./work/SeoWorkspace";
+import { BlogWorkspace } from "./work/BlogWorkspace";
+import { PrWorkspace } from "./work/PrWorkspace";
 
 import { GraphicsStudioV2 } from "@/components/console/gd2/GraphicsStudioV2";
-import { SeoAgent } from "@/components/console/seo/SeoAgent";
-import { BlogWriter } from "@/components/console/blogwriter/BlogWriter";
 
-/** The surfaces still rendering their pre-revamp markup. */
-export const LEGACY = ["w/art", "w/seo", "w/blog"] as const;
+/** The surfaces still rendering their pre-revamp markup with no workspace of
+ *  their own. (SEO's classic console and the Blog Writer's desk still render
+ *  inside `.legacy` too, but behind their workspaces, which own the route,
+ *  the brands in the work bar and the sections.) */
+export const LEGACY = ["w/art"] as const;
 
 function Legacy({ children }: { children: React.ReactNode }) {
   return <div className="legacy">{children}</div>;
@@ -61,6 +65,15 @@ export function PanelSwitch({ route }: { route: Route }) {
     if (agent.id === "a6") {
       return <MrWorkspace subject={route.work.subject} section={route.work.section} />;
     }
+    if (agent.id === "a2") {
+      return <SeoWorkspace subject={route.work.subject} section={route.work.section} />;
+    }
+    if (agent.id === "a9") {
+      return <BlogWorkspace subject={route.work.subject} section={route.work.section} />;
+    }
+    if (agent.id === "a13") {
+      return <PrWorkspace subject={route.work.subject} section={route.work.section} />;
+    }
     // One account, one sheet, one section: the route carries nothing it needs.
     if (agent.id === "a12") {
       return <InboxWorkspace />;
@@ -69,8 +82,6 @@ export function PanelSwitch({ route }: { route: Route }) {
     return (
       <Legacy>
         {agent.id === "a1" && <GraphicsStudioV2 onToast={toast} onBack={back} />}
-        {agent.id === "a2" && <SeoAgent onToast={toast} onBack={back} />}
-        {agent.id === "a9" && <BlogWriter onToast={toast} onBack={back} />}
       </Legacy>
     );
   }
@@ -85,7 +96,9 @@ export function PanelSwitch({ route }: { route: Route }) {
     case "issues": return <IssuesView />;
     case "agents": return <AgentsView />;
     case "runs": return <RunsView />;
-    case "library": return <LibraryView />;
+    // The Library's slot now carries the Brands panel: who is working for
+    // whom, right now. The id stays "library" so stored links keep opening.
+    case "library": return <BrandsView />;
     case "models": return <ModelsView />;
     case "integrations": return <IntegrationsView />;
     case "schedule": return <ScheduleView />;

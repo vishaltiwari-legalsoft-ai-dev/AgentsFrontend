@@ -121,7 +121,7 @@
 }
 .oops b { display: block; margin-bottom: 2px; font-weight: 700; }
 .oops p { margin: 0; color: var(--fg-2); }
-.oops__act { margin-top: 10px; }
+.oops__act { margin-top: 10px; display: flex; flex-wrap: wrap; gap: var(--s2); }
 
 /* A figure the backend has no endpoint for yet is written as a dash with a
    reason on hover — never as a number, and never as a zero. */
@@ -534,6 +534,102 @@
 .cov__miss li { margin: 4px 0; font-size: 12px; line-height: 1.5; color: var(--fg-2); }
 .cov__miss li b { font-weight: 700; color: var(--fg); }
 .cov__miss li em { font-style: normal; color: var(--fg-3); }
+
+/* ---------- Marketing Research: a report's own document -------------------
+ *
+ * Report HTML is shown only inside a sandboxed iframe (`reportFrame.ts`), and
+ * the document needs the panel's width rather than the 46rem prose measure, so
+ * the opened vendor report drops `.rep`'s max-width. The document inside the
+ * frame paints its own background; this only draws the frame's edge.
+ */
+
+.rep--wide { max-width: none; }
+.rframe {
+  display: block; width: 100%; height: 80dvh;
+  border: 1px solid var(--rule-hard); border-radius: var(--r-card);
+  background: var(--surface);
+}
+
+/* ---------- Marketing Research: the team report template ------------------
+ *
+ * Opened inline under the Vendor Performance band, not in a dialog: a preview
+ * needs the width. One drop zone on --surface-2; a 300px section list beside
+ * the sandboxed preview. Nothing here is red — placeholder problems and the
+ * daily limit are calm notes; only a real failure uses `.oops`.
+ */
+
+.tpl .tw { padding-bottom: 0; }
+.tpl .rt { min-width: 640px; }
+.tpl code { font-family: inherit; font-stretch: 84%; font-weight: 650; color: var(--fg); }
+.tpl__set { display: block; margin-top: 2px; font-size: 11px; color: var(--fg-3); }
+
+.tdrop { position: relative; margin: 0 0 var(--s4); }
+/* The real file input: visually hidden, still in the tab order, so the zone
+   is reached and opened from the keyboard and shows the focus ring. */
+.tdrop__in {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+.tdrop__z {
+  display: grid; justify-items: center; gap: var(--s2);
+  padding: var(--s5) var(--s4);
+  border: 1px dashed var(--rule-hard); border-radius: var(--r-card);
+  background: var(--surface-2); color: var(--fg-2);
+  font-size: 12px; line-height: 1.5; text-align: center; cursor: pointer;
+}
+.tdrop__z b { font-size: 13px; font-weight: 700; color: var(--fg); }
+.tdrop__z span { max-width: 56ch; }
+.tdrop__z svg { width: 20px; height: 20px; }
+.tdrop__z:hover, .tdrop.is-over .tdrop__z { border-color: var(--fg); }
+.tdrop__in:focus-visible + .tdrop__z { outline: 2px solid var(--mark); outline-offset: 2px; }
+
+.tarr {
+  display: grid; grid-template-columns: 300px minmax(0, 1fr);
+  gap: var(--s5); align-items: start; margin-top: var(--s4);
+}
+.tarr__v { min-width: 0; }
+
+.tsec { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+/* Two lines per movable row, so the title is never squeezed: the grip and the
+   title field across the full width of the 300px list, then Show on the left
+   and the Move buttons on the right under it. */
+.tsec__r {
+  display: grid; grid-template-columns: 14px minmax(0, 1fr) auto;
+  grid-template-areas: "grip title title" ". show move";
+  align-items: center; gap: var(--s1) var(--s2);
+  padding: var(--s2) 0; border-bottom: 1px solid var(--rule);
+  background: var(--surface);
+}
+.tsec__r > .tsec__g { grid-area: grip; }
+.tsec__r > .tsec__in { grid-area: title; width: 100%; }
+.tsec__r > .tsec__show { grid-area: show; }
+.tsec__r > .tsec__mv { grid-area: move; }
+.tsec__r.is-pinned {
+  grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: none;
+  padding-left: var(--s1);
+}
+.tsec__r.is-hidden .tsec__in { color: var(--fg-3); }
+.tsec__r.is-dragging { opacity: 0.5; }
+.tsec__g { display: grid; color: var(--fg-3); cursor: grab; }
+.tsec__g svg { width: 14px; height: 14px; }
+.tsec__show { display: flex; align-items: center; gap: var(--s1); font-size: 11px; color: var(--fg-2); }
+.tsec__in { min-height: 28px; padding: 3px 8px; font-size: 12px; }
+.tsec__mv { display: flex; gap: 2px; }
+.tsec__mv .btn { padding: 0 6px; }
+.tsec__t { font-size: 12px; font-weight: 650; }
+
+.tprob { margin: var(--s3) 0 0; padding: 0; list-style: none; }
+.tprob li {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s2);
+  margin: 4px 0; font-size: 12px; line-height: 1.5; color: var(--fg-2);
+}
+.tprob code { font-family: inherit; font-stretch: 84%; font-weight: 650; color: var(--fg); }
+.tprob__l { color: var(--fg-3); font-variant-numeric: tabular-nums; }
+
+@media (max-width: 900px) {
+  .tarr { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* ---------- Graphic Designer: the brand-kit sheet ------------------------
  *
  * One dialog creates a brand and edits its kit. It is the console's `.dialog`,
@@ -634,3 +730,302 @@
 
 /* the studio's setup screen: the two quiet buttons under the brand picker */
 .gdx-kitrow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+/* …and the plain notice when the brand chosen has left the list */
+.gd2 .gdx-control select[aria-invalid="true"] { border-color: var(--gdx-warn); }
+.gdx-brandnote {
+  margin: 8px 0 0; padding: 8px 12px; border-radius: 10px;
+  border: 1px solid var(--gdx-warn); background: var(--gdx-tp);
+  font-size: 13px; line-height: 1.45; font-weight: 500; color: var(--gdx-ink);
+}
+
+/* ---------- Home: the usage board in the hero ---------------------------
+ *
+ * One card under the greeting, beside the cosmos, fed by one read. A tab a
+ * view — "Your team" for a chart manager, a month for an admin — and inside,
+ * only figures the backend stands behind: tabular, every colour a token, so
+ * dark follows from `[data-theme="dark"]` swapping them. The card is the
+ * specialists module's card (`.hgm`) at the hero's scale. The one red is
+ * `.tag.is-bad`, and it appears only on a row whose record could not be read.
+ * The agent chips are the studio's `.chip`, held still (no pointer, no hover
+ * lift, smaller).
+ */
+
+.hboard {
+  margin-top: 22px;
+  min-width: 0;
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(13, 15, 18, 0.04), 0 24px 56px -44px rgba(13, 15, 18, 0.4);
+  overflow: hidden;
+  animation: hboard-in var(--t-slow) var(--ease) both;
+}
+@keyframes hboard-in { from { opacity: 0; } to { opacity: 1; } }
+.hero .hboard + .lede { margin-top: 18px; }
+
+/* the strip: a real tablist, the open tab underlined in the mark. The tablist
+   scrolls on its own and sits 1px over the strip's rule, so the underline
+   replaces the rule under the open tab; the trend toggle stays pinned right. */
+.hboard__tabs {
+  display: flex; align-items: flex-end; gap: 2px;
+  padding: 6px 10px 0;
+  border-bottom: 1px solid var(--rule-soft);
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+}
+.hboard__tablist {
+  display: flex; gap: 2px;
+  flex: 1 1 auto; min-width: 0;
+  margin-bottom: -1px;
+  overflow-x: auto; overflow-y: hidden;
+}
+.hboard__tab {
+  flex: 0 0 auto;
+  padding: 9px 11px 8px;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--r-mark) var(--r-mark) 0 0;
+  font-size: 12.5px; font-weight: 600;
+  color: var(--fg-3); white-space: nowrap;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.hboard__tab:hover { color: var(--fg-2); }
+.hboard__tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--mark); }
+.hboard__tab:focus-visible { outline-offset: -2px; }
+
+.hboard__body { padding: 14px 16px 12px; min-height: 212px; }
+.hboard__body--oops { display: grid; align-content: center; }
+.hboard__body--oops .oops { max-width: none; }
+
+.hboard__none { margin: 0; padding: 14px 2px; max-width: 48ch; font-size: 12.5px; line-height: 1.55; color: var(--fg-2); }
+.hboard__foot { margin: 10px 0 0; font-size: 11px; line-height: 1.5; color: var(--fg-3); }
+
+/* a month: two figures, then everyone who ran something, busiest first */
+.hboard__figs { display: flex; align-items: flex-end; gap: 28px; margin-bottom: 12px; }
+.hboard__fig { margin: 0; display: grid; gap: 3px; }
+.hboard__fig b {
+  font-size: 30px; font-weight: 600; line-height: 1; letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums; color: var(--fg);
+}
+.hboard__fig span { font-size: 10px; font-weight: 650; letter-spacing: 0.12em; text-transform: uppercase; color: var(--fg-3); }
+.hboard__as { margin-left: auto; align-self: flex-start; font-size: 11px; color: var(--fg-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.hboard__people {
+  list-style: none; margin: 0; padding: 0;
+  max-height: 176px; overflow-y: auto;
+  border-top: 1px solid var(--rule-hard);
+}
+.hboard__people li {
+  display: flex; align-items: center; gap: 6px 12px;
+  padding: 6px 2px; border-bottom: 1px solid var(--rule-soft);
+  font-size: 12.5px;
+}
+.hboard__people .num { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; color: var(--fg); }
+.hboard__who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 8px; min-width: 0; flex: 0 1 auto; }
+.hboard__who b { font-weight: 650; color: var(--fg); }
+.hboard__who em { font-style: normal; font-size: 11.5px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+
+/* the team: a compact table that scrolls inside the card, its header and
+   its totals held in place */
+.hboard__scroll { max-height: 236px; overflow: auto; }
+.hboard__tbl { width: 100%; min-width: 520px; border-collapse: separate; border-spacing: 0; }
+.hboard__tbl th {
+  position: sticky; top: 0; z-index: 1;
+  padding: 0 10px 6px 0; text-align: left;
+  background: var(--surface); border-bottom: 1px solid var(--rule-hard);
+  font-size: 10px; font-stretch: 76%; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--fg-2); white-space: nowrap;
+}
+.hboard__tbl td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--rule-soft); font-size: 12.5px; vertical-align: middle; }
+.hboard__tbl td b { font-weight: 650; color: var(--fg); }
+.hboard__tbl .sub { display: block; margin-top: 1px; font-size: 11px; color: var(--fg-3); }
+.hboard__tbl .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hboard__tbl .dim { color: var(--fg-3); white-space: nowrap; }
+.hboard__tbl tfoot .dim { white-space: normal; font-weight: 500; }
+.hboard__tbl .tag { display: inline-block; padding-top: 2px; }
+.hboard__tbl tfoot td {
+  position: sticky; bottom: 0;
+  background: var(--surface); border-top: 1px solid var(--rule-hard); border-bottom: 0;
+  font-weight: 650; color: var(--fg-2);
+}
+.hboard__tbl tfoot .num { color: var(--fg); }
+
+.hboard__chips { margin: 0; gap: 4px; }
+.hboard__chips .chip { padding: 2px 8px 2px 3px; gap: 5px; font-size: 11px; cursor: default; }
+.hboard__chips .chip:hover:not(:disabled) { border-color: var(--rule); color: var(--fg-2); }
+.hboard__chips .chip__n { width: 16px; height: 16px; font-size: 10px; }
+
+/* the same card while the read is in flight, so nothing moves when it lands */
+.hboard.is-wait .hboard__tabs { gap: 8px; padding: 10px 12px; }
+.hboard.is-wait i {
+  display: block; border-radius: var(--r-cell);
+  background: linear-gradient(90deg, var(--surface-2) 0%, var(--rule-soft) 50%, var(--surface-2) 100%);
+  background-size: 220% 100%;
+  animation: hub-sheen 1.4s var(--ease) infinite;
+}
+.hboard.is-wait .hboard__tabs i { width: 64px; height: 15px; }
+.hboard.is-wait .hboard__body { display: grid; gap: 10px; align-content: start; }
+.hboard.is-wait .hboard__body i { height: 30px; }
+.hboard.is-wait .hboard__body i:first-child { width: 40%; height: 46px; }
+
+/* --- the daily trend ---------------------------------------------------
+ * The toggle at the strip's right end, then one column a day with a 7-day
+ * average over it. Chart rules: one hue for magnitude — the columns are the
+ * mark at 65% on the surface (≥3:1 on it in both themes), the average a deeper
+ * step of the same hue in light and a lighter one in dark (≥3:1 against the
+ * columns), riding a surface halo where it crosses them. Hairline solid grid,
+ * text in ink tokens only. Today is partial, so its column is hatched at 45°.
+ * Weekends sit on a faint wash so their dips read as weekends. Up is the
+ * console's positive green; down and flat stay in ink — the one red here
+ * means a record could not be read, and fewer runs is not that. */
+
+.hbt {
+  --hbt-col: color-mix(in srgb, var(--mark) 65%, var(--surface));
+  --hbt-col-on: color-mix(in srgb, var(--mark) 85%, var(--surface));
+  --hbt-avg: color-mix(in srgb, var(--mark-line) 70%, var(--fg));
+  --hbt-today: color-mix(in srgb, var(--mark) 18%, var(--surface));
+  --hbt-we: color-mix(in srgb, var(--fg) 4%, transparent);
+  --hbt-hl: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+:root[data-theme="dark"] .hbt {
+  --hbt-avg: color-mix(in srgb, var(--mark) 35%, var(--fg));
+  --hbt-we: color-mix(in srgb, var(--fg) 5%, transparent);
+}
+
+.hboard__trend {
+  flex: 0 0 auto; align-self: center;
+  display: inline-flex; align-items: center; gap: 6px;
+  margin-left: 8px; padding: 4px 11px 4px 9px;
+  border: 1px solid var(--rule); border-radius: var(--r-pill);
+  background: var(--surface);
+  font-size: 12px; font-weight: 600; color: var(--fg-2); white-space: nowrap;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.hboard__trend svg { width: 14px; height: 14px; flex: 0 0 auto; }
+.hboard__trend:hover { border-color: var(--rule-hard); color: var(--fg); }
+.hboard__trend[aria-pressed="true"] { border-color: var(--mark); background: var(--mark-row); color: var(--fg); }
+
+.hbt__head { flex-wrap: wrap; gap: 10px 28px; margin-bottom: 8px; }
+.hbt__delta { margin: 0; display: grid; gap: 3px; }
+.hbt__delta b {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 20px; font-weight: 650; line-height: 1.05; letter-spacing: -0.02em;
+  color: var(--fg-2);
+}
+.hbt__delta b svg { width: 18px; height: 18px; flex: 0 0 auto; }
+.hbt__delta span { font-size: 10px; font-weight: 650; letter-spacing: 0.12em; text-transform: uppercase; color: var(--fg-3); }
+.hbt__delta.is-up b { color: var(--ok); }
+.hbt__span { margin-left: auto; align-self: flex-start; }
+.hbt__span .sg__b { padding: 4px 9px; font-size: 11px; }
+
+.hbt__say { margin: 0 0 6px; font-size: 12.5px; line-height: 1.5; color: var(--fg); }
+
+/* the plot: drawn at the card's real width; this box reserves its height, x-axis
+   band included, before the width is known, so nothing moves when it draws */
+.hbt__plot { position: relative; height: 136px; border-radius: var(--r-cell); touch-action: pan-y; }
+.hbt__plot:focus-visible { outline-offset: 3px; }
+/* the global icon rule strokes every `svg[aria-hidden]` in currentColor and
+   every child inherits it; a chart's marks carry their own paint instead */
+.hbt__plot svg[aria-hidden] { display: block; overflow: visible; fill: none; stroke: none; stroke-width: 0; }
+
+.hbt__we { fill: var(--hbt-we); }
+.hbt__hl { fill: var(--hbt-hl); }
+.hbt__grid { stroke: var(--rule-soft); stroke-width: 1; }
+.hbt__base { stroke: var(--rule); stroke-width: 1; }
+.hbt__ax { font-size: 10px; fill: var(--fg-3); font-variant-numeric: tabular-nums; }
+.hbt__col { fill: var(--hbt-col); }
+.hbt__col.is-on { fill: var(--hbt-col-on); }
+.hbt__hatch-bg { fill: var(--hbt-today); }
+.hbt__hatch-ln { stroke: var(--hbt-col); stroke-width: 1.6; }
+.hbt__avg-halo { fill: none; stroke: var(--surface); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+.hbt__avg { fill: none; stroke: var(--hbt-avg); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.hbt__dot { fill: var(--hbt-avg); stroke: var(--surface); stroke-width: 2; }
+
+.hbt__calm {
+  position: absolute; left: 0; right: 0; top: 30%;
+  margin: 0; text-align: center; pointer-events: none;
+  font-size: 12px; color: var(--fg-3);
+}
+
+/* a day's readout: the values lead, a short stroke keys the mark */
+.hbt__tip {
+  position: absolute; top: 0; z-index: 2;
+  display: grid; gap: 2px;
+  padding: 7px 10px;
+  border: 1px solid var(--rule); border-radius: 9px;
+  background: var(--surface); box-shadow: var(--shadow-lift);
+  pointer-events: none; white-space: nowrap;
+  font-size: 11px; color: var(--fg-2);
+}
+.hbt__tip span { display: flex; align-items: center; gap: 6px; }
+.hbt__tip b { font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--fg); }
+.hbt__tip .hbt__tipday { margin-bottom: 2px; font-size: 10.5px; font-weight: 650; color: var(--fg-3); }
+.hbt__tk { width: 10px; height: 2px; border-radius: 1px; flex: 0 0 auto; }
+.hbt__tk--col { background: var(--hbt-col); }
+.hbt__tk--avg { background: var(--hbt-avg); }
+
+/* the legend mirrors the marks: a column, a line, a hatched column, a wash */
+.hbt__key {
+  list-style: none; margin: 6px 0 0; padding: 0;
+  display: flex; flex-wrap: wrap; gap: 4px 14px;
+  font-size: 11px; color: var(--fg-2);
+}
+.hbt__key li { display: inline-flex; align-items: center; gap: 6px; }
+.hbt__sw { display: inline-block; flex: 0 0 auto; }
+.hbt__sw--col { width: 7px; height: 11px; border-radius: 2px 2px 0 0; background: var(--hbt-col); }
+.hbt__sw--avg { width: 14px; height: 2px; border-radius: 1px; background: var(--hbt-avg); }
+.hbt__sw--today {
+  width: 7px; height: 11px; border-radius: 2px 2px 0 0;
+  background: repeating-linear-gradient(45deg, var(--hbt-col) 0 1.4px, var(--hbt-today) 1.4px 3.6px);
+}
+.hbt__sw--we { width: 11px; height: 11px; border-radius: 2px; background: var(--hbt-we); box-shadow: inset 0 0 0 1px var(--rule-soft); }
+
+@media (prefers-reduced-motion: reduce) {
+  .hboard { animation: none; }
+}
+
+/* ---------- the admin inbox: what people sent from the console ----------- */
+/* One row per ask — feedback, a problem, an agent request — newest first. A
+   new row carries the console's mark in its left margin; the status buttons
+   sit at the right. Every colour is a token, so dark follows light. */
+
+.asks { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule-hard); }
+.ask {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 16px;
+  padding: 12px 2px 12px 14px;
+  border-bottom: 1px solid var(--rule-soft);
+}
+.ask::before {
+  content: "";
+  position: absolute; left: 0; top: 14px; bottom: 14px;
+  width: 3px; border-radius: 2px;
+  background: transparent;
+}
+.ask.is-new::before { background: var(--mark); }
+
+.ask__meta {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px;
+  font-size: 12px; color: var(--fg-3);
+}
+.ask__kind.is-issue { color: var(--gap); }
+.ask__who { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-width: 0; }
+.ask__who b { font-weight: 650; color: var(--fg); }
+.ask__who em { font-style: normal; color: var(--fg-3); overflow-wrap: anywhere; }
+.ask__when { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.ask__body { grid-column: 1; display: grid; gap: 3px; min-width: 0; font-size: 13px; line-height: 1.5; color: var(--fg); }
+.ask__body b { font-weight: 650; }
+.ask__body p { margin: 0; max-width: 76ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask__page { font-size: 11px; color: var(--fg-3); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ask.is-done .ask__body { color: var(--fg-2); }
+
+.ask__ops {
+  grid-column: 2; grid-row: 1 / span 2; align-self: start;
+  display: flex; align-items: center; gap: 6px; white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .ask { grid-template-columns: minmax(0, 1fr); }
+  .ask__ops { grid-column: 1; grid-row: auto; }
+}

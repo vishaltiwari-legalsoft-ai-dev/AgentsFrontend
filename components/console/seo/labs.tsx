@@ -11,15 +11,18 @@ import {
 } from "@/lib/api";
 import type { ToastFn } from "@/components/console/ConsoleApp";
 import { Icon } from "@/lib/kit-ui";
-import { describeFailure } from "@/lib/load";
+import { AuditIssueRow, BriefSchema } from "./rows";
+import { auditTone, briefSchema, plainFailure, plainNotes, type NoteContext } from "./seo";
 
 /** Researcher-layer tabs for the SEO agent: Keywords, Competitors, Briefs, Audit. */
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 /** Was a local re-implementation of the same two lines every other file had.
  *  The shared one adds the part none of them had: a timeout keeps
- *  `RequestTimeoutError`'s own message instead of the fallback. */
-const errMsg = describeFailure;
+ *  `RequestTimeoutError`'s own message instead of the fallback. On top of it,
+ *  `plainFailure` turns a reply that is raw exception text into the fallback,
+ *  because these routes answer failures with `detail=str(exc)`. */
+const errMsg = plainFailure;
 
 /** Every load in this file used to end in `.catch(() => {})`, so a failure was
  *  indistinguishable from "you have no data yet" — and the empty state then
@@ -45,19 +48,22 @@ function CoverageChip({ coverage }: { coverage: "gap" | "weak" | "ranking" }) {
   return <span className={`seo-chip seo-chip--cov-${coverage}`}>{text}</span>;
 }
 
-function Notes({ notes }: { notes: string[] }) {
-  if (!notes.length) return null;
+/** What a lab could not reach, as plain sentences — `Serper: <exc>` and its
+ *  kind never reach the reader (`seo.ts`, `plainNotes`). */
+function Notes({ notes, ctx }: { notes: readonly unknown[] | null | undefined; ctx: NoteContext }) {
+  const plain = plainNotes(notes, ctx);
+  if (!plain.length) return null;
   return (
     <div className="seo-degraded">
       <Icon name="alert-triangle" size={14} />
-      <div>{notes.map((n, i) => <div key={i}>{n}</div>)}</div>
+      <div>{plain.map((n) => <div key={n}>{n}</div>)}</div>
     </div>
   );
 }
 
 /* ------------------------------- Keywords -------------------------------- */
 
-export function KeywordsView({ brandId, onToast }: { brandId: string; onToast: ToastFn }) {
+export function KeywordsView({ brandId, onToast, noteCtx }: { brandId: string; onToast: ToastFn; noteCtx: NoteContext }) {
   const [lab, setLab] = useState<SeoKeywordLab | null>(null);
   const [labError, setLabError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -115,7 +121,7 @@ export function KeywordsView({ brandId, onToast }: { brandId: string; onToast: T
           <Icon name="refresh-cw" size={13} /> {lab ? "Re-map keywords" : "Map keywords"}
         </button>
       </div>
-      {lab && <Notes notes={lab.degraded} />}
+      {lab && <Notes notes={lab.degraded} ctx={noteCtx} />}
       {labError && (
         <LoadError what="the keyword map" error={labError} onRetry={() => setRetry((n) => n + 1)} />
       )}
@@ -235,8 +241,8 @@ export function AskView({ brandId, brandName }: { brandId: string; brandName: st
 
 /* ------------------------------ Competitors ------------------------------ */
 
-export function CompetitorsView({ brandId, isCreator, onToast }: {
-  brandId: string; isCreator: boolean; onToast: ToastFn;
+export function CompetitorsView({ brandId, isCreator, onToast, noteCtx }: {
+  brandId: string; isCreator: boolean; onToast: ToastFn; noteCtx: NoteContext;
 }) {
   const [data, setData] = useState<SeoCompetitors | null>(null);
   const [dataError, setDataError] = useState<string | null>(null);
@@ -292,7 +298,10 @@ export function CompetitorsView({ brandId, isCreator, onToast }: {
       const doc = await seoCompetitorProfilesRefresh(brandId);
       setProfiles(doc);
       setProfilesError(null);
-      onToast(doc.notes.length ? doc.notes[0] : "Competitor profiles refreshed");
+      // `notes` here is `Page fetch <url>: <exc>` and `Serper <domain>: <exc>`.
+      const notes = plainNotes(doc.notes, noteCtx);
+      if (notes.length) onToast(`Competitor profiles refreshed. ${notes.join(" ")}`, "warn");
+      else onToast("Competitor profiles refreshed");
     } catch (e) {
       onToast(errMsg(e, "Refresh failed"), "error");
     } finally {
@@ -306,7 +315,11 @@ export function CompetitorsView({ brandId, isCreator, onToast }: {
     try {
       const res = await seoTrackCompetitors(brandId);
       setData((d) => d && { ...d, shifts: res.shifts, feed: res.feed });
-      onToast(res.degraded.length ? res.degraded[0] : "Tracking updated");
+      // `degraded` here is `Sitemap watch: <exc>` and the like — plain words
+      // only, and a caveat reads as one rather than as a success.
+      const notes = plainNotes(res.degraded, noteCtx);
+      if (notes.length) onToast(`Tracking updated. ${notes.join(" ")}`, "warn");
+      else onToast("Tracking updated");
     } catch (e) {
       onToast(errMsg(e, "Tracking failed"), "error");
     } finally {
@@ -334,7 +347,7 @@ export function CompetitorsView({ brandId, isCreator, onToast }: {
             <Icon name="refresh-cw" size={13} /> Refresh
           </button>
         </div>
-        {profiles && <Notes notes={profiles.notes} />}
+        {profiles && <Notes notes={profiles.notes} ctx={noteCtx} />}
         {profilesError && (
           <LoadError what="the competitor profiles" error={profilesError}
             onRetry={() => setRetry((n) => n + 1)} />
@@ -511,11 +524,14 @@ function briefMarkdown(b: SeoBrief): string {
     b.questions.length ? `## Answer these questions\n${b.questions.map((q) => `- ${q}`).join("\n")}` : "",
     b.entities.length ? `## Terms to include\n${b.entities.join(", ")}` : "",
     b.internal_links.length ? `## Link internally to\n${b.internal_links.map((l) => `- ${l}`).join("\n")}` : "",
-    `## Schema\n${b.schema_recommended.join(", ")}`,
+    (() => {
+      const { types, note } = briefSchema(b);
+      return `## Schema\n${[types.join(", "), note].filter(Boolean).join("\n")}`;
+    })(),
   ].filter(Boolean).join("\n");
 }
 
-export function BriefsView({ brandId, onToast }: { brandId: string; onToast: ToastFn }) {
+export function BriefsView({ brandId, onToast, noteCtx }: { brandId: string; onToast: ToastFn; noteCtx: NoteContext }) {
   const [briefs, setBriefs] = useState<SeoBrief[]>([]);
   const [briefsError, setBriefsError] = useState<string | null>(null);
   const [keyword, setKeyword] = useState("");
@@ -594,7 +610,7 @@ export function BriefsView({ brandId, onToast }: { brandId: string; onToast: Toa
             <span className="seo-cluster__nums">~{fmt(b.target_word_count)} words · {b.at}</span>
             <button className="seo-btn" onClick={(e) => { e.preventDefault(); void copy(b); }}>Copy</button>
           </summary>
-          <Notes notes={b.degraded} />
+          <Notes notes={b.degraded} ctx={noteCtx} />
           <ol className="seo-brief__outline">
             {b.outline.map((o, i) => (
               <li key={i}><strong>{o.heading}</strong><span>{o.note}</span></li>
@@ -618,6 +634,7 @@ export function BriefsView({ brandId, onToast }: { brandId: string; onToast: Toa
               {b.internal_links.map((l) => <div key={l} className="seo-brief__line">{l}</div>)}
             </div>
           )}
+          <BriefSchema brief={b} />
         </details>
       ))}
     </div>
@@ -637,7 +654,7 @@ async function copyReport(brandName: string, r: SeoAuditReport, onToast: ToastFn
     "## Issues",
     ...(r.issues.length
       ? r.issues.flatMap((i) => [
-          `### ${i.issue} (${i.severity}, ${i.count} page${i.count === 1 ? "" : "s"})`,
+          `### ${i.issue} (${auditTone(i)}, ${i.count} page${i.count === 1 ? "" : "s"})`,
           `Fix: ${i.fix}`,
           ...i.pages.map((p) => `- ${p}`),
         ])
@@ -706,7 +723,7 @@ export function AuditView({ brandId, brandName, onToast }: {
         {reportError && (
           <LoadError what="the last audit" error={reportError} onRetry={() => setRetry((n) => n + 1)} />
         )}
-        {!report && !reportError && <div className="seo-empty">No audit yet — the scan finds broken pages, missing titles/descriptions, duplicate metadata, and missing structured data. Nothing is changed automatically.</div>}
+        {!report && !reportError && <div className="seo-empty">No audit yet — the scan finds broken pages, missing titles/descriptions, duplicate metadata, and structured data that is broken or missing where it fits. Nothing is changed automatically.</div>}
         {report && (
           <>
             <div className="seo-audit__score">
@@ -728,17 +745,7 @@ export function AuditView({ brandId, brandName, onToast }: {
               </div>
             )}
             {!report.issues.length && <div className="seo-empty">Clean — nothing to fix at this depth.</div>}
-            {report.issues.map((i) => (
-              <details key={i.issue} className="seo-issue">
-                <summary>
-                  <span className={`seo-chip seo-chip--sev-${i.severity}`}>{i.severity}</span>
-                  <span className="seo-cluster__name">{i.issue}</span>
-                  <span className="seo-cluster__nums">{i.count} page(s)</span>
-                </summary>
-                <div className="seo-issue__fix">{i.fix}</div>
-                {i.pages.map((p) => <div key={p} className="seo-brief__line">{p}</div>)}
-              </details>
-            ))}
+            {report.issues.map((i) => <AuditIssueRow key={`${i.kind ?? ""}|${i.issue}`} issue={i} />)}
           </>
         )}
       </div>
