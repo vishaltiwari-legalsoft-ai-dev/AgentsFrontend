@@ -121,15 +121,15 @@
   "create": {
    "status": 200,
    "body": {
-    "id": "0538b0daa909",
+    "id": "2a5889908d9e",
     "user_id": "creative-tenant-a",
     "brand_id": "legalsoft",
     "brand_name": "Legal Soft",
     "creative_type": "brochure",
     "output_format": "pdf",
     "text_mode": "text",
-    "created_at": "2026-12-01T15:09:06.413651+00:00",
-    "updated_at": "2026-12-01T15:09:06.413704+00:00",
+    "created_at": "2026-12-01T17:26:57.651328+00:00",
+    "updated_at": "2026-12-01T17:26:57.669638+00:00",
     "autonomous": false,
     "autonomous_ack": false,
     "state": "INTENT",
@@ -145,7 +145,7 @@
       "decision": "Run created",
       "rationale": "User chose a brochure in manual mode.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.413700+00:00"
+      "timestamp": "2026-12-01T17:26:57.651426+00:00"
      }
     ],
     "artifacts": [],
@@ -162,15 +162,15 @@
   "plan_questions": {
    "status": 200,
    "body": {
-    "id": "0538b0daa909",
+    "id": "2a5889908d9e",
     "user_id": "creative-tenant-a",
     "brand_id": "legalsoft",
     "brand_name": "Legal Soft",
     "creative_type": "brochure",
     "output_format": "pdf",
     "text_mode": "text",
-    "created_at": "2026-12-01T15:09:06.413651+00:00",
-    "updated_at": "2026-12-01T15:09:06.447785+00:00",
+    "created_at": "2026-12-01T17:26:57.651328+00:00",
+    "updated_at": "2026-12-01T17:26:57.701672+00:00",
     "autonomous": false,
     "autonomous_ack": false,
     "state": "AWAITING_ANSWERS",
@@ -186,21 +186,21 @@
       "decision": "Run created",
       "rationale": "User chose a brochure in manual mode.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.413700+00:00"
+      "timestamp": "2026-12-01T17:26:57.651426+00:00"
      },
      {
       "step": "strategy",
       "decision": "No prior references found",
       "rationale": "No indexed precedent for this brand+type; used brand defaults. Ingest real brand PDFs to strengthen future grounding.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.446807+00:00"
+      "timestamp": "2026-12-01T17:26:57.701180+00:00"
      },
      {
       "step": "layout",
       "decision": "Asked 3 question(s) before planning",
       "rationale": "What is this brochure about, in one sentence — what do you offer, and to whom? · What services or benefits should the brochure list? One per line. · What should the reader do next?",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.447778+00:00"
+      "timestamp": "2026-12-01T17:26:57.701665+00:00"
      }
     ],
     "artifacts": [],
@@ -241,24 +241,27 @@
      ],
      "understood": [],
      "count": 2,
-     "round": 1
+     "round": 1,
+     "required_copy": [],
+     "known_from_brand": []
     },
     "question_round": 1,
+    "required_copy": [],
     "pages": []
    }
   },
   "answers_questions_again": {
    "status": 200,
    "body": {
-    "id": "0538b0daa909",
+    "id": "2a5889908d9e",
     "user_id": "creative-tenant-a",
     "brand_id": "legalsoft",
     "brand_name": "Legal Soft",
     "creative_type": "brochure",
     "output_format": "pdf",
     "text_mode": "text",
-    "created_at": "2026-12-01T15:09:06.413651+00:00",
-    "updated_at": "2026-12-01T15:09:06.479097+00:00",
+    "created_at": "2026-12-01T17:26:57.651328+00:00",
+    "updated_at": "2026-12-01T17:26:57.733151+00:00",
     "autonomous": false,
     "autonomous_ack": false,
     "state": "AWAITING_ANSWERS",
@@ -276,35 +279,35 @@
       "decision": "Run created",
       "rationale": "User chose a brochure in manual mode.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.413700+00:00"
+      "timestamp": "2026-12-01T17:26:57.651426+00:00"
      },
      {
       "step": "strategy",
       "decision": "No prior references found",
       "rationale": "No indexed precedent for this brand+type; used brand defaults. Ingest real brand PDFs to strengthen future grounding.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.446807+00:00"
+      "timestamp": "2026-12-01T17:26:57.701180+00:00"
      },
      {
       "step": "layout",
       "decision": "Asked 3 question(s) before planning",
       "rationale": "What is this brochure about, in one sentence — what do you offer, and to whom? · What services or benefits should the brochure list? One per line. · What should the reader do next?",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.447778+00:00"
+      "timestamp": "2026-12-01T17:26:57.701665+00:00"
      },
      {
       "step": "intent",
       "decision": "Answered the agent's questions",
       "rationale": "User answered 1 question(s).",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.478842+00:00"
+      "timestamp": "2026-12-01T17:26:57.732872+00:00"
      },
      {
       "step": "layout",
       "decision": "Asked 2 question(s) before planning",
       "rationale": "What services or benefits should the brochure list? One per line. · What should the reader do next?",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.479091+00:00"
+      "timestamp": "2026-12-01T17:26:57.733146+00:00"
      }
     ],
     "artifacts": [],
@@ -341,24 +344,27 @@
       "Northwind repairs office printers for small firms"
      ],
      "count": 2,
-     "round": 2
+     "round": 2,
+     "required_copy": [],
+     "known_from_brand": []
     },
     "question_round": 2,
+    "required_copy": [],
     "pages": []
    }
   },
   "answers_plan_ready": {
    "status": 200,
    "body": {
-    "id": "0538b0daa909",
+    "id": "2a5889908d9e",
     "user_id": "creative-tenant-a",
     "brand_id": "legalsoft",
     "brand_name": "Legal Soft",
     "creative_type": "brochure",
     "output_format": "pdf",
     "text_mode": "text",
-    "created_at": "2026-12-01T15:09:06.413651+00:00",
-    "updated_at": "2026-12-01T15:09:06.513036+00:00",
+    "created_at": "2026-12-01T17:26:57.651328+00:00",
+    "updated_at": "2026-12-01T17:26:57.764878+00:00",
     "autonomous": false,
     "autonomous_ack": false,
     "state": "LAYOUT",
@@ -371,22 +377,22 @@
      "status": "ready",
      "creative_type": "brochure",
      "type": "brochure",
-     "count": 3,
+     "count": 2,
      "source": "llm",
      "grounded": false,
-     "rationale": "Planned a 3-section brochure for 'Make a brochure for Northwind.', no prior references found.",
+     "rationale": "Planned a 2-section brochure for 'Make a brochure for Northwind.', no prior references found.",
      "decisions": [
       {
        "step": "strategy",
        "source": "agent",
-       "decision": "3 section(s)",
+       "decision": "2 section(s)",
        "rationale": "Requested/default section count for a brochure."
       },
       {
        "step": "layout",
        "source": "agent",
        "decision": "Plan via llm",
-       "rationale": "Planned a 3-section brochure for 'Make a brochure for Northwind.', no prior references found."
+       "rationale": "Planned a 2-section brochure for 'Make a brochure for Northwind.', no prior references found."
       }
      ],
      "cover": {
@@ -406,15 +412,7 @@
          "title": "Same-day repairs",
          "bullets": [],
          "initials": "SR"
-        }
-       ]
-      },
-      {
-       "template": "card_grid",
-       "heading": "At a glance",
-       "highlight": "",
-       "bg": "a repair bench",
-       "cards": [
+        },
         {
          "title": "Service contracts",
          "bullets": [],
@@ -435,7 +433,7 @@
       {
        "key": "contact.phone",
        "label": "Contact phone",
-       "page_index": 3,
+       "page_index": 2,
        "slot_keys": [
         "contact.phone"
        ],
@@ -444,7 +442,7 @@
       {
        "key": "contact.email",
        "label": "Contact email",
-       "page_index": 3,
+       "page_index": 2,
        "slot_keys": [
         "contact.email"
        ],
@@ -453,7 +451,7 @@
       {
        "key": "contact.website",
        "label": "Website",
-       "page_index": 3,
+       "page_index": 2,
        "slot_keys": [
         "contact.website"
        ],
@@ -464,6 +462,7 @@
      "dropped_copy": [
       "Free toner for life"
      ],
+     "placed_by_code": [],
      "left_out": [
       {
        "key": "cta.label",
@@ -471,6 +470,8 @@
       }
      ],
      "round": 2,
+     "required_copy": [],
+     "known_from_brand": [],
      "text_mode": "text",
      "slot_pages": [
       {
@@ -555,6 +556,24 @@
         {
          "key": "cards.1.title",
          "label": "Card 2 title",
+         "value": "Service contracts",
+         "multiline": false,
+         "max_chars": 40,
+         "optional": false,
+         "origin": "agent"
+        },
+        {
+         "key": "cards.1.bullets.0",
+         "label": "Card 2 · point 1",
+         "value": "",
+         "multiline": false,
+         "max_chars": 90,
+         "optional": true,
+         "origin": "agent"
+        },
+        {
+         "key": "cards.2.title",
+         "label": "Card 3 title",
          "value": "",
          "multiline": false,
          "max_chars": 40,
@@ -562,8 +581,8 @@
          "origin": "agent"
         },
         {
-         "key": "cards.1.bullets.0",
-         "label": "Card 2 · point 1",
+         "key": "cards.2.bullets.0",
+         "label": "Card 3 · point 1",
          "value": "",
          "multiline": false,
          "max_chars": 90,
@@ -578,71 +597,6 @@
       },
       {
        "index": 2,
-       "title": "At a glance",
-       "template": "card_grid",
-       "slots": [
-        {
-         "key": "heading",
-         "label": "Heading",
-         "value": "At a glance",
-         "multiline": false,
-         "max_chars": 60,
-         "optional": false,
-         "origin": "agent"
-        },
-        {
-         "key": "highlight",
-         "label": "Highlighted words (copied from the heading)",
-         "value": "",
-         "multiline": false,
-         "max_chars": 40,
-         "optional": true,
-         "origin": "agent"
-        },
-        {
-         "key": "cards.0.title",
-         "label": "Card 1 title",
-         "value": "Service contracts",
-         "multiline": false,
-         "max_chars": 40,
-         "optional": false,
-         "origin": "agent"
-        },
-        {
-         "key": "cards.0.bullets.0",
-         "label": "Card 1 · point 1",
-         "value": "",
-         "multiline": false,
-         "max_chars": 90,
-         "optional": true,
-         "origin": "agent"
-        },
-        {
-         "key": "cards.1.title",
-         "label": "Card 2 title",
-         "value": "",
-         "multiline": false,
-         "max_chars": 40,
-         "optional": true,
-         "origin": "agent"
-        },
-        {
-         "key": "cards.1.bullets.0",
-         "label": "Card 2 · point 1",
-         "value": "",
-         "multiline": false,
-         "max_chars": 90,
-         "optional": true,
-         "origin": "agent"
-        }
-       ],
-       "image": {
-        "kind": "brand_background",
-        "scene": null
-       }
-      },
-      {
-       "index": 3,
        "title": "Get in touch",
        "template": "cta_contact",
        "slots": [
@@ -737,56 +691,56 @@
       "decision": "Run created",
       "rationale": "User chose a brochure in manual mode.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.413700+00:00"
+      "timestamp": "2026-12-01T17:26:57.651426+00:00"
      },
      {
       "step": "strategy",
       "decision": "No prior references found",
       "rationale": "No indexed precedent for this brand+type; used brand defaults. Ingest real brand PDFs to strengthen future grounding.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.446807+00:00"
+      "timestamp": "2026-12-01T17:26:57.701180+00:00"
      },
      {
       "step": "layout",
       "decision": "Asked 3 question(s) before planning",
       "rationale": "What is this brochure about, in one sentence — what do you offer, and to whom? · What services or benefits should the brochure list? One per line. · What should the reader do next?",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.447778+00:00"
+      "timestamp": "2026-12-01T17:26:57.701665+00:00"
      },
      {
       "step": "intent",
       "decision": "Answered the agent's questions",
       "rationale": "User answered 1 question(s).",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.478842+00:00"
+      "timestamp": "2026-12-01T17:26:57.732872+00:00"
      },
      {
       "step": "layout",
       "decision": "Asked 2 question(s) before planning",
       "rationale": "What services or benefits should the brochure list? One per line. · What should the reader do next?",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.479091+00:00"
+      "timestamp": "2026-12-01T17:26:57.733146+00:00"
      },
      {
       "step": "intent",
       "decision": "Answered the agent's questions",
       "rationale": "User answered 1 question(s).",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.511398+00:00"
+      "timestamp": "2026-12-01T17:26:57.762389+00:00"
      },
      {
       "step": "strategy",
-      "decision": "3 section(s)",
+      "decision": "2 section(s)",
       "rationale": "Requested/default section count for a brochure.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.513024+00:00"
+      "timestamp": "2026-12-01T17:26:57.764862+00:00"
      },
      {
       "step": "layout",
       "decision": "Plan via llm",
-      "rationale": "Planned a 3-section brochure for 'Make a brochure for Northwind.', no prior references found.",
+      "rationale": "Planned a 2-section brochure for 'Make a brochure for Northwind.', no prior references found.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.513031+00:00"
+      "timestamp": "2026-12-01T17:26:57.764873+00:00"
      }
     ],
     "artifacts": [],
@@ -799,21 +753,22 @@
     "brand_website": "",
     "questions": null,
     "question_round": 2,
+    "required_copy": [],
     "pages": []
    }
   },
   "plan_ready": {
    "status": 200,
    "body": {
-    "id": "8dcebeb82198",
+    "id": "0fe5ee75898e",
     "user_id": "creative-tenant-a",
     "brand_id": "legalsoft",
     "brand_name": "Legal Soft",
     "creative_type": "brochure",
     "output_format": "pdf",
     "text_mode": "text",
-    "created_at": "2026-12-01T15:09:06.534164+00:00",
-    "updated_at": "2026-12-01T15:09:06.562139+00:00",
+    "created_at": "2026-12-01T17:26:57.789967+00:00",
+    "updated_at": "2026-12-01T17:26:57.835438+00:00",
     "autonomous": false,
     "autonomous_ack": false,
     "state": "LAYOUT",
@@ -889,8 +844,13 @@
      "needs": [],
      "unplaced_copy": [],
      "dropped_copy": [],
+     "placed_by_code": [],
      "left_out": [],
      "round": 0,
+     "required_copy": [
+      "Book a free assessment"
+     ],
+     "known_from_brand": [],
      "text_mode": "text",
      "slot_pages": [
       {
@@ -1128,28 +1088,28 @@
       "decision": "Run created",
       "rationale": "User chose a brochure in manual mode.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.534203+00:00"
+      "timestamp": "2026-12-01T17:26:57.790010+00:00"
      },
      {
       "step": "strategy",
       "decision": "No prior references found",
       "rationale": "No indexed precedent for this brand+type; used brand defaults. Ingest real brand PDFs to strengthen future grounding.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.560497+00:00"
+      "timestamp": "2026-12-01T17:26:57.833463+00:00"
      },
      {
       "step": "strategy",
       "decision": "2 section(s)",
       "rationale": "Requested/default section count for a brochure.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.562127+00:00"
+      "timestamp": "2026-12-01T17:26:57.835425+00:00"
      },
      {
       "step": "layout",
       "decision": "Plan via llm",
       "rationale": "Planned a 2-section brochure for 'Brochure for Northwind, a printer repair company for small offices. Services: same-day repairs; service contracts; toner delivery. Call to action: 'Book a free assessment'.', no prior references found.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.562134+00:00"
+      "timestamp": "2026-12-01T17:26:57.835432+00:00"
      }
     ],
     "artifacts": [],
@@ -1178,21 +1138,24 @@
     "brand_website": "",
     "questions": null,
     "question_round": 0,
+    "required_copy": [
+     "Book a free assessment"
+    ],
     "pages": []
    }
   },
   "save": {
    "status": 200,
    "body": {
-    "id": "8dcebeb82198",
+    "id": "0fe5ee75898e",
     "user_id": "creative-tenant-a",
     "brand_id": "legalsoft",
     "brand_name": "Legal Soft",
     "creative_type": "brochure",
     "output_format": "pdf",
     "text_mode": "text",
-    "created_at": "2026-12-01T15:09:06.534164+00:00",
-    "updated_at": "2026-12-01T15:09:06.601649+00:00",
+    "created_at": "2026-12-01T17:26:57.789967+00:00",
+    "updated_at": "2026-12-01T17:26:57.874225+00:00",
     "autonomous": false,
     "autonomous_ack": false,
     "state": "LAYOUT",
@@ -1268,8 +1231,13 @@
      "needs": [],
      "unplaced_copy": [],
      "dropped_copy": [],
+     "placed_by_code": [],
      "left_out": [],
      "round": 0,
+     "required_copy": [
+      "Book a free assessment"
+     ],
+     "known_from_brand": [],
      "text_mode": "text",
      "slot_pages": [
       {
@@ -1507,35 +1475,35 @@
       "decision": "Run created",
       "rationale": "User chose a brochure in manual mode.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.534203+00:00"
+      "timestamp": "2026-12-01T17:26:57.790010+00:00"
      },
      {
       "step": "strategy",
       "decision": "No prior references found",
       "rationale": "No indexed precedent for this brand+type; used brand defaults. Ingest real brand PDFs to strengthen future grounding.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.560497+00:00"
+      "timestamp": "2026-12-01T17:26:57.833463+00:00"
      },
      {
       "step": "strategy",
       "decision": "2 section(s)",
       "rationale": "Requested/default section count for a brochure.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.562127+00:00"
+      "timestamp": "2026-12-01T17:26:57.835425+00:00"
      },
      {
       "step": "layout",
       "decision": "Plan via llm",
       "rationale": "Planned a 2-section brochure for 'Brochure for Northwind, a printer repair company for small offices. Services: same-day repairs; service contracts; toner delivery. Call to action: 'Book a free assessment'.', no prior references found.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.562134+00:00"
+      "timestamp": "2026-12-01T17:26:57.835432+00:00"
      },
      {
       "step": "layout",
       "decision": "Edited the copy",
       "rationale": "User saved 1 text edit(s) on 1 page(s); supplied details and paper size (LETTER) saved with them.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.601637+00:00"
+      "timestamp": "2026-12-01T17:26:57.874210+00:00"
      }
     ],
     "artifacts": [],
@@ -1564,6 +1532,9 @@
     "brand_website": "",
     "questions": null,
     "question_round": 0,
+    "required_copy": [
+     "Book a free assessment"
+    ],
     "website_omitted": false,
     "pages": []
    }
@@ -1571,15 +1542,15 @@
   "approve": {
    "status": 200,
    "body": {
-    "id": "8dcebeb82198",
+    "id": "0fe5ee75898e",
     "user_id": "creative-tenant-a",
     "brand_id": "legalsoft",
     "brand_name": "Legal Soft",
     "creative_type": "brochure",
     "output_format": "pdf",
     "text_mode": "text",
-    "created_at": "2026-12-01T15:09:06.534164+00:00",
-    "updated_at": "2026-12-01T15:09:06.635532+00:00",
+    "created_at": "2026-12-01T17:26:57.789967+00:00",
+    "updated_at": "2026-12-01T17:26:57.905721+00:00",
     "autonomous": false,
     "autonomous_ack": false,
     "state": "OUTPUT",
@@ -1655,8 +1626,13 @@
      "needs": [],
      "unplaced_copy": [],
      "dropped_copy": [],
+     "placed_by_code": [],
      "left_out": [],
      "round": 0,
+     "required_copy": [
+      "Book a free assessment"
+     ],
+     "known_from_brand": [],
      "text_mode": "text",
      "slot_pages": [
       {
@@ -1894,42 +1870,42 @@
       "decision": "Run created",
       "rationale": "User chose a brochure in manual mode.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.534203+00:00"
+      "timestamp": "2026-12-01T17:26:57.790010+00:00"
      },
      {
       "step": "strategy",
       "decision": "No prior references found",
       "rationale": "No indexed precedent for this brand+type; used brand defaults. Ingest real brand PDFs to strengthen future grounding.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.560497+00:00"
+      "timestamp": "2026-12-01T17:26:57.833463+00:00"
      },
      {
       "step": "strategy",
       "decision": "2 section(s)",
       "rationale": "Requested/default section count for a brochure.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.562127+00:00"
+      "timestamp": "2026-12-01T17:26:57.835425+00:00"
      },
      {
       "step": "layout",
       "decision": "Plan via llm",
       "rationale": "Planned a 2-section brochure for 'Brochure for Northwind, a printer repair company for small offices. Services: same-day repairs; service contracts; toner delivery. Call to action: 'Book a free assessment'.', no prior references found.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.562134+00:00"
+      "timestamp": "2026-12-01T17:26:57.835432+00:00"
      },
      {
       "step": "layout",
       "decision": "Edited the copy",
       "rationale": "User saved 1 text edit(s) on 1 page(s); supplied details and paper size (LETTER) saved with them.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.601637+00:00"
+      "timestamp": "2026-12-01T17:26:57.874210+00:00"
      },
      {
       "step": "layout",
       "decision": "Plan approved",
       "rationale": "Plan reviewed and approved; proceeding to generation.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.635510+00:00"
+      "timestamp": "2026-12-01T17:26:57.905698+00:00"
      }
     ],
     "artifacts": [],
@@ -1958,6 +1934,9 @@
     "brand_website": "",
     "questions": null,
     "question_round": 0,
+    "required_copy": [
+     "Book a free assessment"
+    ],
     "website_omitted": false,
     "pages": []
    }
@@ -1965,15 +1944,15 @@
   "run_generating": {
    "status": 200,
    "body": {
-    "id": "8dcebeb82198",
+    "id": "0fe5ee75898e",
     "user_id": "creative-tenant-a",
     "brand_id": "legalsoft",
     "brand_name": "Legal Soft",
     "creative_type": "brochure",
     "output_format": "pdf",
     "text_mode": "text",
-    "created_at": "2026-12-01T15:09:06.534164+00:00",
-    "updated_at": "2026-12-01T15:09:06.703661+00:00",
+    "created_at": "2026-12-01T17:26:57.789967+00:00",
+    "updated_at": "2026-12-01T17:26:57.966235+00:00",
     "autonomous": false,
     "autonomous_ack": false,
     "state": "OUTPUT",
@@ -2049,8 +2028,13 @@
      "needs": [],
      "unplaced_copy": [],
      "dropped_copy": [],
+     "placed_by_code": [],
      "left_out": [],
      "round": 0,
+     "required_copy": [
+      "Book a free assessment"
+     ],
+     "known_from_brand": [],
      "text_mode": "text",
      "slot_pages": [
       {
@@ -2288,42 +2272,42 @@
       "decision": "Run created",
       "rationale": "User chose a brochure in manual mode.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.534203+00:00"
+      "timestamp": "2026-12-01T17:26:57.790010+00:00"
      },
      {
       "step": "strategy",
       "decision": "No prior references found",
       "rationale": "No indexed precedent for this brand+type; used brand defaults. Ingest real brand PDFs to strengthen future grounding.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.560497+00:00"
+      "timestamp": "2026-12-01T17:26:57.833463+00:00"
      },
      {
       "step": "strategy",
       "decision": "2 section(s)",
       "rationale": "Requested/default section count for a brochure.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.562127+00:00"
+      "timestamp": "2026-12-01T17:26:57.835425+00:00"
      },
      {
       "step": "layout",
       "decision": "Plan via llm",
       "rationale": "Planned a 2-section brochure for 'Brochure for Northwind, a printer repair company for small offices. Services: same-day repairs; service contracts; toner delivery. Call to action: 'Book a free assessment'.', no prior references found.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.562134+00:00"
+      "timestamp": "2026-12-01T17:26:57.835432+00:00"
      },
      {
       "step": "layout",
       "decision": "Edited the copy",
       "rationale": "User saved 1 text edit(s) on 1 page(s); supplied details and paper size (LETTER) saved with them.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.601637+00:00"
+      "timestamp": "2026-12-01T17:26:57.874210+00:00"
      },
      {
       "step": "layout",
       "decision": "Plan approved",
       "rationale": "Plan reviewed and approved; proceeding to generation.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.635510+00:00"
+      "timestamp": "2026-12-01T17:26:57.905698+00:00"
      }
     ],
     "artifacts": [],
@@ -2352,14 +2336,17 @@
     "brand_website": "",
     "questions": null,
     "question_round": 0,
+    "required_copy": [
+     "Book a free assessment"
+    ],
     "website_omitted": false,
     "progress": {
      "state": "generating",
      "done": 0,
      "total": 3,
      "mode": "generate",
-     "started_at": "2026-12-01T15:09:06.677972+00:00",
-     "updated_at": "2026-12-01T15:09:06.677972+00:00",
+     "started_at": "2026-12-01T17:26:57.945324+00:00",
+     "updated_at": "2026-12-01T17:26:57.945324+00:00",
      "press_id": "press-1",
      "stale": false
     },
@@ -2401,8 +2388,8 @@
      "done": 0,
      "total": 3,
      "mode": "generate",
-     "started_at": "2026-12-01T15:09:06.677972+00:00",
-     "updated_at": "2026-12-01T15:09:06.677972+00:00",
+     "started_at": "2026-12-01T17:26:57.945324+00:00",
+     "updated_at": "2026-12-01T17:26:57.945324+00:00",
      "press_id": "press-1"
     }
    }
@@ -2410,15 +2397,15 @@
   "generate": {
    "status": 200,
    "body": {
-    "id": "8dcebeb82198",
+    "id": "0fe5ee75898e",
     "user_id": "creative-tenant-a",
     "brand_id": "legalsoft",
     "brand_name": "Legal Soft",
     "creative_type": "brochure",
     "output_format": "pdf",
     "text_mode": "text",
-    "created_at": "2026-12-01T15:09:06.534164+00:00",
-    "updated_at": "2026-12-01T15:09:08.288795+00:00",
+    "created_at": "2026-12-01T17:26:57.789967+00:00",
+    "updated_at": "2026-12-01T17:27:00.464251+00:00",
     "autonomous": false,
     "autonomous_ack": false,
     "state": "DONE",
@@ -2494,8 +2481,13 @@
      "needs": [],
      "unplaced_copy": [],
      "dropped_copy": [],
+     "placed_by_code": [],
      "left_out": [],
      "round": 0,
+     "required_copy": [
+      "Book a free assessment"
+     ],
+     "known_from_brand": [],
      "text_mode": "text",
      "slot_pages": [
       {
@@ -2733,56 +2725,56 @@
       "decision": "Run created",
       "rationale": "User chose a brochure in manual mode.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.534203+00:00"
+      "timestamp": "2026-12-01T17:26:57.790010+00:00"
      },
      {
       "step": "strategy",
       "decision": "No prior references found",
       "rationale": "No indexed precedent for this brand+type; used brand defaults. Ingest real brand PDFs to strengthen future grounding.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.560497+00:00"
+      "timestamp": "2026-12-01T17:26:57.833463+00:00"
      },
      {
       "step": "strategy",
       "decision": "2 section(s)",
       "rationale": "Requested/default section count for a brochure.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.562127+00:00"
+      "timestamp": "2026-12-01T17:26:57.835425+00:00"
      },
      {
       "step": "layout",
       "decision": "Plan via llm",
       "rationale": "Planned a 2-section brochure for 'Brochure for Northwind, a printer repair company for small offices. Services: same-day repairs; service contracts; toner delivery. Call to action: 'Book a free assessment'.', no prior references found.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.562134+00:00"
+      "timestamp": "2026-12-01T17:26:57.835432+00:00"
      },
      {
       "step": "layout",
       "decision": "Edited the copy",
       "rationale": "User saved 1 text edit(s) on 1 page(s); supplied details and paper size (LETTER) saved with them.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.601637+00:00"
+      "timestamp": "2026-12-01T17:26:57.874210+00:00"
      },
      {
       "step": "layout",
       "decision": "Plan approved",
       "rationale": "Plan reviewed and approved; proceeding to generation.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.635510+00:00"
+      "timestamp": "2026-12-01T17:26:57.905698+00:00"
      },
      {
       "step": "output",
       "decision": "Made the brochure",
       "rationale": "Rendered 3 page(s) on LETTER for Legal Soft; 2 image(s) generated.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:08.288790+00:00"
+      "timestamp": "2026-12-01T17:27:00.464241+00:00"
      }
     ],
     "artifacts": [
      {
       "name": "printer-care-for-small-offices.pdf",
       "mime": "application/pdf",
-      "bytes": 834340,
+      "bytes": 866448,
       "ai": true,
       "fallback_reason": null,
       "copy_source": "llm",
@@ -2794,8 +2786,8 @@
       "page_count": 3,
       "warnings": [],
       "paper_size": "letter",
-      "url": "/api/creative/runs/8dcebeb82198/artifact/printer-care-for-small-offices.pdf",
-      "ref": "9364e8fa465a222b"
+      "url": "/api/creative/runs/0fe5ee75898e/artifact/printer-care-for-small-offices.pdf",
+      "ref": "8bf1468105f9115a"
      }
     ],
     "facts": {
@@ -2823,12 +2815,15 @@
     "brand_website": "",
     "questions": null,
     "question_round": 0,
+    "required_copy": [
+     "Book a free assessment"
+    ],
     "website_omitted": false,
     "progress": {
      "done": 3,
      "total": 3,
      "state": "done",
-     "updated_at": "2026-12-01T15:09:08.288761+00:00",
+     "updated_at": "2026-12-01T17:27:00.464194+00:00",
      "mode": "generate",
      "spend": {
       "image_calls": 2,
@@ -2843,7 +2838,7 @@
       "plan_index": 0,
       "title": "Printer care for small offices",
       "status": "done",
-      "preview_url": "/api/creative/runs/8dcebeb82198/artifact/page-01-3ade992a.jpg",
+      "preview_url": "/api/creative/runs/0fe5ee75898e/artifact/page-01-b25ac8a3.jpg",
       "flags": []
      },
      {
@@ -2851,7 +2846,7 @@
       "plan_index": 1,
       "title": "What we fix",
       "status": "done",
-      "preview_url": "/api/creative/runs/8dcebeb82198/artifact/page-02-3ade992a.jpg",
+      "preview_url": "/api/creative/runs/0fe5ee75898e/artifact/page-02-b25ac8a3.jpg",
       "flags": []
      },
      {
@@ -2859,7 +2854,7 @@
       "plan_index": 2,
       "title": "Book a free assessment",
       "status": "done",
-      "preview_url": "/api/creative/runs/8dcebeb82198/artifact/page-03-3ade992a.jpg",
+      "preview_url": "/api/creative/runs/0fe5ee75898e/artifact/page-03-b25ac8a3.jpg",
       "flags": []
      }
     ]
@@ -2868,15 +2863,15 @@
   "run_done": {
    "status": 200,
    "body": {
-    "id": "8dcebeb82198",
+    "id": "0fe5ee75898e",
     "user_id": "creative-tenant-a",
     "brand_id": "legalsoft",
     "brand_name": "Legal Soft",
     "creative_type": "brochure",
     "output_format": "pdf",
     "text_mode": "text",
-    "created_at": "2026-12-01T15:09:06.534164+00:00",
-    "updated_at": "2026-12-01T15:09:08.288795+00:00",
+    "created_at": "2026-12-01T17:26:57.789967+00:00",
+    "updated_at": "2026-12-01T17:27:00.464251+00:00",
     "autonomous": false,
     "autonomous_ack": false,
     "state": "DONE",
@@ -2952,8 +2947,13 @@
      "needs": [],
      "unplaced_copy": [],
      "dropped_copy": [],
+     "placed_by_code": [],
      "left_out": [],
      "round": 0,
+     "required_copy": [
+      "Book a free assessment"
+     ],
+     "known_from_brand": [],
      "text_mode": "text",
      "slot_pages": [
       {
@@ -3191,56 +3191,56 @@
       "decision": "Run created",
       "rationale": "User chose a brochure in manual mode.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.534203+00:00"
+      "timestamp": "2026-12-01T17:26:57.790010+00:00"
      },
      {
       "step": "strategy",
       "decision": "No prior references found",
       "rationale": "No indexed precedent for this brand+type; used brand defaults. Ingest real brand PDFs to strengthen future grounding.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.560497+00:00"
+      "timestamp": "2026-12-01T17:26:57.833463+00:00"
      },
      {
       "step": "strategy",
       "decision": "2 section(s)",
       "rationale": "Requested/default section count for a brochure.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.562127+00:00"
+      "timestamp": "2026-12-01T17:26:57.835425+00:00"
      },
      {
       "step": "layout",
       "decision": "Plan via llm",
       "rationale": "Planned a 2-section brochure for 'Brochure for Northwind, a printer repair company for small offices. Services: same-day repairs; service contracts; toner delivery. Call to action: 'Book a free assessment'.', no prior references found.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.562134+00:00"
+      "timestamp": "2026-12-01T17:26:57.835432+00:00"
      },
      {
       "step": "layout",
       "decision": "Edited the copy",
       "rationale": "User saved 1 text edit(s) on 1 page(s); supplied details and paper size (LETTER) saved with them.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.601637+00:00"
+      "timestamp": "2026-12-01T17:26:57.874210+00:00"
      },
      {
       "step": "layout",
       "decision": "Plan approved",
       "rationale": "Plan reviewed and approved; proceeding to generation.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.635510+00:00"
+      "timestamp": "2026-12-01T17:26:57.905698+00:00"
      },
      {
       "step": "output",
       "decision": "Made the brochure",
       "rationale": "Rendered 3 page(s) on LETTER for Legal Soft; 2 image(s) generated.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:08.288790+00:00"
+      "timestamp": "2026-12-01T17:27:00.464241+00:00"
      }
     ],
     "artifacts": [
      {
       "name": "printer-care-for-small-offices.pdf",
       "mime": "application/pdf",
-      "bytes": 834340,
+      "bytes": 866448,
       "ai": true,
       "fallback_reason": null,
       "copy_source": "llm",
@@ -3252,8 +3252,8 @@
       "page_count": 3,
       "warnings": [],
       "paper_size": "letter",
-      "url": "/api/creative/runs/8dcebeb82198/artifact/printer-care-for-small-offices.pdf",
-      "ref": "9364e8fa465a222b"
+      "url": "/api/creative/runs/0fe5ee75898e/artifact/printer-care-for-small-offices.pdf",
+      "ref": "8bf1468105f9115a"
      }
     ],
     "facts": {
@@ -3281,12 +3281,15 @@
     "brand_website": "",
     "questions": null,
     "question_round": 0,
+    "required_copy": [
+     "Book a free assessment"
+    ],
     "website_omitted": false,
     "progress": {
      "done": 3,
      "total": 3,
      "state": "done",
-     "updated_at": "2026-12-01T15:09:08.288761+00:00",
+     "updated_at": "2026-12-01T17:27:00.464194+00:00",
      "mode": "generate",
      "spend": {
       "image_calls": 2,
@@ -3301,7 +3304,7 @@
       "plan_index": 0,
       "title": "Printer care for small offices",
       "status": "done",
-      "preview_url": "/api/creative/runs/8dcebeb82198/artifact/page-01-3ade992a.jpg",
+      "preview_url": "/api/creative/runs/0fe5ee75898e/artifact/page-01-b25ac8a3.jpg",
       "flags": []
      },
      {
@@ -3309,7 +3312,7 @@
       "plan_index": 1,
       "title": "What we fix",
       "status": "done",
-      "preview_url": "/api/creative/runs/8dcebeb82198/artifact/page-02-3ade992a.jpg",
+      "preview_url": "/api/creative/runs/0fe5ee75898e/artifact/page-02-b25ac8a3.jpg",
       "flags": []
      },
      {
@@ -3317,7 +3320,7 @@
       "plan_index": 2,
       "title": "Book a free assessment",
       "status": "done",
-      "preview_url": "/api/creative/runs/8dcebeb82198/artifact/page-03-3ade992a.jpg",
+      "preview_url": "/api/creative/runs/0fe5ee75898e/artifact/page-03-b25ac8a3.jpg",
       "flags": []
      }
     ]
@@ -3326,15 +3329,15 @@
   "page_render": {
    "status": 200,
    "body": {
-    "id": "8dcebeb82198",
+    "id": "0fe5ee75898e",
     "user_id": "creative-tenant-a",
     "brand_id": "legalsoft",
     "brand_name": "Legal Soft",
     "creative_type": "brochure",
     "output_format": "pdf",
     "text_mode": "text",
-    "created_at": "2026-12-01T15:09:06.534164+00:00",
-    "updated_at": "2026-12-01T15:09:10.156317+00:00",
+    "created_at": "2026-12-01T17:26:57.789967+00:00",
+    "updated_at": "2026-12-01T17:27:02.860782+00:00",
     "autonomous": false,
     "autonomous_ack": false,
     "state": "DONE",
@@ -3410,8 +3413,13 @@
      "needs": [],
      "unplaced_copy": [],
      "dropped_copy": [],
+     "placed_by_code": [],
      "left_out": [],
      "round": 0,
+     "required_copy": [
+      "Book a free assessment"
+     ],
+     "known_from_brand": [],
      "text_mode": "text",
      "slot_pages": [
       {
@@ -3649,63 +3657,63 @@
       "decision": "Run created",
       "rationale": "User chose a brochure in manual mode.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.534203+00:00"
+      "timestamp": "2026-12-01T17:26:57.790010+00:00"
      },
      {
       "step": "strategy",
       "decision": "No prior references found",
       "rationale": "No indexed precedent for this brand+type; used brand defaults. Ingest real brand PDFs to strengthen future grounding.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.560497+00:00"
+      "timestamp": "2026-12-01T17:26:57.833463+00:00"
      },
      {
       "step": "strategy",
       "decision": "2 section(s)",
       "rationale": "Requested/default section count for a brochure.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.562127+00:00"
+      "timestamp": "2026-12-01T17:26:57.835425+00:00"
      },
      {
       "step": "layout",
       "decision": "Plan via llm",
       "rationale": "Planned a 2-section brochure for 'Brochure for Northwind, a printer repair company for small offices. Services: same-day repairs; service contracts; toner delivery. Call to action: 'Book a free assessment'.', no prior references found.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.562134+00:00"
+      "timestamp": "2026-12-01T17:26:57.835432+00:00"
      },
      {
       "step": "layout",
       "decision": "Edited the copy",
       "rationale": "User saved 1 text edit(s) on 1 page(s); supplied details and paper size (LETTER) saved with them.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.601637+00:00"
+      "timestamp": "2026-12-01T17:26:57.874210+00:00"
      },
      {
       "step": "layout",
       "decision": "Plan approved",
       "rationale": "Plan reviewed and approved; proceeding to generation.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.635510+00:00"
+      "timestamp": "2026-12-01T17:26:57.905698+00:00"
      },
      {
       "step": "output",
       "decision": "Made the brochure",
       "rationale": "Rendered 3 page(s) on LETTER for Legal Soft; 2 image(s) generated.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:08.288790+00:00"
+      "timestamp": "2026-12-01T17:27:00.464241+00:00"
      },
      {
       "step": "output",
       "decision": "Set page 1 again",
       "rationale": "User edited 1 text slot(s); the brochure was rebuilt with the photos already made — no new image was generated.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:10.156297+00:00"
+      "timestamp": "2026-12-01T17:27:02.860758+00:00"
      }
     ],
     "artifacts": [
      {
       "name": "printer-care-for-small-offices.pdf",
       "mime": "application/pdf",
-      "bytes": 842111,
+      "bytes": 874154,
       "ai": true,
       "fallback_reason": null,
       "copy_source": "llm",
@@ -3717,8 +3725,8 @@
       "page_count": 3,
       "warnings": [],
       "paper_size": "letter",
-      "url": "/api/creative/runs/8dcebeb82198/artifact/printer-care-for-small-offices.pdf",
-      "ref": "e1e03f8b0473365f"
+      "url": "/api/creative/runs/0fe5ee75898e/artifact/printer-care-for-small-offices.pdf",
+      "ref": "1265167c9c6c96dc"
      }
     ],
     "facts": {
@@ -3746,12 +3754,15 @@
     "brand_website": "",
     "questions": null,
     "question_round": 0,
+    "required_copy": [
+     "Book a free assessment"
+    ],
     "website_omitted": false,
     "progress": {
      "done": 3,
      "total": 3,
      "state": "done",
-     "updated_at": "2026-12-01T15:09:10.015621+00:00",
+     "updated_at": "2026-12-01T17:27:02.728592+00:00",
      "mode": "page_render",
      "spend": {
       "image_calls": 0,
@@ -3765,7 +3776,7 @@
       "plan_index": 0,
       "title": "Printer care for small offices",
       "status": "done",
-      "preview_url": "/api/creative/runs/8dcebeb82198/artifact/page-01-9c051b7e.jpg",
+      "preview_url": "/api/creative/runs/0fe5ee75898e/artifact/page-01-ee2422bf.jpg",
       "flags": []
      },
      {
@@ -3773,7 +3784,7 @@
       "plan_index": 1,
       "title": "Repairs we handle",
       "status": "done",
-      "preview_url": "/api/creative/runs/8dcebeb82198/artifact/page-02-9c051b7e.jpg",
+      "preview_url": "/api/creative/runs/0fe5ee75898e/artifact/page-02-ee2422bf.jpg",
       "flags": []
      },
      {
@@ -3781,7 +3792,7 @@
       "plan_index": 2,
       "title": "Book a free assessment",
       "status": "done",
-      "preview_url": "/api/creative/runs/8dcebeb82198/artifact/page-03-9c051b7e.jpg",
+      "preview_url": "/api/creative/runs/0fe5ee75898e/artifact/page-03-ee2422bf.jpg",
       "flags": []
      }
     ]
@@ -3837,15 +3848,15 @@
   "run_failed": {
    "status": 200,
    "body": {
-    "id": "8dcebeb82198",
+    "id": "0fe5ee75898e",
     "user_id": "creative-tenant-a",
     "brand_id": "legalsoft",
     "brand_name": "Legal Soft",
     "creative_type": "brochure",
     "output_format": "pdf",
     "text_mode": "text",
-    "created_at": "2026-12-01T15:09:06.534164+00:00",
-    "updated_at": "2026-12-01T15:09:10.356893+00:00",
+    "created_at": "2026-12-01T17:26:57.789967+00:00",
+    "updated_at": "2026-12-01T17:27:03.067450+00:00",
     "autonomous": false,
     "autonomous_ack": false,
     "state": "DONE",
@@ -3921,8 +3932,13 @@
      "needs": [],
      "unplaced_copy": [],
      "dropped_copy": [],
+     "placed_by_code": [],
      "left_out": [],
      "round": 0,
+     "required_copy": [
+      "Book a free assessment"
+     ],
+     "known_from_brand": [],
      "text_mode": "text",
      "slot_pages": [
       {
@@ -4160,63 +4176,63 @@
       "decision": "Run created",
       "rationale": "User chose a brochure in manual mode.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.534203+00:00"
+      "timestamp": "2026-12-01T17:26:57.790010+00:00"
      },
      {
       "step": "strategy",
       "decision": "No prior references found",
       "rationale": "No indexed precedent for this brand+type; used brand defaults. Ingest real brand PDFs to strengthen future grounding.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.560497+00:00"
+      "timestamp": "2026-12-01T17:26:57.833463+00:00"
      },
      {
       "step": "strategy",
       "decision": "2 section(s)",
       "rationale": "Requested/default section count for a brochure.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.562127+00:00"
+      "timestamp": "2026-12-01T17:26:57.835425+00:00"
      },
      {
       "step": "layout",
       "decision": "Plan via llm",
       "rationale": "Planned a 2-section brochure for 'Brochure for Northwind, a printer repair company for small offices. Services: same-day repairs; service contracts; toner delivery. Call to action: 'Book a free assessment'.', no prior references found.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:06.562134+00:00"
+      "timestamp": "2026-12-01T17:26:57.835432+00:00"
      },
      {
       "step": "layout",
       "decision": "Edited the copy",
       "rationale": "User saved 1 text edit(s) on 1 page(s); supplied details and paper size (LETTER) saved with them.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.601637+00:00"
+      "timestamp": "2026-12-01T17:26:57.874210+00:00"
      },
      {
       "step": "layout",
       "decision": "Plan approved",
       "rationale": "Plan reviewed and approved; proceeding to generation.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:06.635510+00:00"
+      "timestamp": "2026-12-01T17:26:57.905698+00:00"
      },
      {
       "step": "output",
       "decision": "Made the brochure",
       "rationale": "Rendered 3 page(s) on LETTER for Legal Soft; 2 image(s) generated.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:08.288790+00:00"
+      "timestamp": "2026-12-01T17:27:00.464241+00:00"
      },
      {
       "step": "output",
       "decision": "Set page 1 again",
       "rationale": "User edited 1 text slot(s); the brochure was rebuilt with the photos already made — no new image was generated.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:10.156297+00:00"
+      "timestamp": "2026-12-01T17:27:02.860758+00:00"
      }
     ],
     "artifacts": [
      {
       "name": "printer-care-for-small-offices.pdf",
       "mime": "application/pdf",
-      "bytes": 842111,
+      "bytes": 874154,
       "ai": true,
       "fallback_reason": null,
       "copy_source": "llm",
@@ -4228,8 +4244,8 @@
       "page_count": 3,
       "warnings": [],
       "paper_size": "letter",
-      "url": "/api/creative/runs/8dcebeb82198/artifact/printer-care-for-small-offices.pdf",
-      "ref": "e1e03f8b0473365f"
+      "url": "/api/creative/runs/0fe5ee75898e/artifact/printer-care-for-small-offices.pdf",
+      "ref": "1265167c9c6c96dc"
      }
     ],
     "facts": {
@@ -4257,6 +4273,9 @@
     "brand_website": "",
     "questions": null,
     "question_round": 0,
+    "required_copy": [
+     "Book a free assessment"
+    ],
     "website_omitted": false,
     "progress": {
      "state": "failed",
@@ -4264,7 +4283,7 @@
      "total": 3,
      "press_id": "press-4",
      "reason": "Generation stopped partway because of an internal error, so this run will not finish — please try again.",
-     "updated_at": "2026-12-01T15:09:10.356879+00:00",
+     "updated_at": "2026-12-01T17:27:03.067424+00:00",
      "spend": {
       "image_calls": 2,
       "pages_rendered": 1
@@ -4277,7 +4296,7 @@
       "plan_index": 0,
       "title": "Printer care for small offices",
       "status": "done",
-      "preview_url": "/api/creative/runs/8dcebeb82198/artifact/page-01-9c051b7e.jpg",
+      "preview_url": "/api/creative/runs/0fe5ee75898e/artifact/page-01-ee2422bf.jpg",
       "flags": []
      },
      {
@@ -4285,7 +4304,7 @@
       "plan_index": 1,
       "title": "Repairs we handle",
       "status": "done",
-      "preview_url": "/api/creative/runs/8dcebeb82198/artifact/page-02-9c051b7e.jpg",
+      "preview_url": "/api/creative/runs/0fe5ee75898e/artifact/page-02-ee2422bf.jpg",
       "flags": []
      },
      {
@@ -4293,7 +4312,7 @@
       "plan_index": 2,
       "title": "Book a free assessment",
       "status": "done",
-      "preview_url": "/api/creative/runs/8dcebeb82198/artifact/page-03-9c051b7e.jpg",
+      "preview_url": "/api/creative/runs/0fe5ee75898e/artifact/page-03-ee2422bf.jpg",
       "flags": []
      }
     ]
@@ -4320,15 +4339,15 @@
   "run_not_enough_material": {
    "status": 200,
    "body": {
-    "id": "b18064342fc9",
+    "id": "c0a88f2e2de8",
     "user_id": "creative-tenant-a",
     "brand_id": "legalsoft",
     "brand_name": "Legal Soft",
     "creative_type": "brochure",
     "output_format": "pdf",
     "text_mode": "text",
-    "created_at": "2026-12-01T15:09:10.390751+00:00",
-    "updated_at": "2026-12-01T15:09:10.418785+00:00",
+    "created_at": "2026-12-01T17:27:03.104272+00:00",
+    "updated_at": "2026-12-01T17:27:03.145360+00:00",
     "autonomous": false,
     "autonomous_ack": false,
     "state": "AWAITING_ANSWERS",
@@ -4344,21 +4363,21 @@
       "decision": "Run created",
       "rationale": "User chose a brochure in manual mode.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:10.390802+00:00"
+      "timestamp": "2026-12-01T17:27:03.104326+00:00"
      },
      {
       "step": "strategy",
       "decision": "No prior references found",
       "rationale": "No indexed precedent for this brand+type; used brand defaults. Ingest real brand PDFs to strengthen future grounding.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:10.418561+00:00"
+      "timestamp": "2026-12-01T17:27:03.144937+00:00"
      },
      {
       "step": "layout",
       "decision": "Not enough to plan",
       "rationale": "Not enough to make even a short brochure: main message is missing.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:10.418780+00:00"
+      "timestamp": "2026-12-01T17:27:03.145349+00:00"
      }
     ],
     "artifacts": [],
@@ -4384,9 +4403,12 @@
      "understood": [],
      "count": 2,
      "round": 0,
+     "required_copy": [],
+     "known_from_brand": [],
      "reason": "Not enough to make even a short brochure: main message is missing."
     },
     "question_round": 0,
+    "required_copy": [],
     "pages": []
    }
   },
@@ -4400,15 +4422,15 @@
   "flyer_plan_ready": {
    "status": 200,
    "body": {
-    "id": "862869197207",
+    "id": "0b7b7f906a3a",
     "user_id": "creative-tenant-a",
     "brand_id": "legalsoft",
     "brand_name": "Legal Soft",
     "creative_type": "flyer",
     "output_format": "pdf",
     "text_mode": "text",
-    "created_at": "2026-12-01T15:09:10.496122+00:00",
-    "updated_at": "2026-12-01T15:09:10.523377+00:00",
+    "created_at": "2026-12-01T17:27:03.227443+00:00",
+    "updated_at": "2026-12-01T17:27:03.268430+00:00",
     "autonomous": false,
     "autonomous_ack": false,
     "state": "LAYOUT",
@@ -4493,8 +4515,11 @@
      ],
      "unplaced_copy": [],
      "dropped_copy": [],
+     "placed_by_code": [],
      "left_out": [],
      "round": 0,
+     "required_copy": [],
+     "known_from_brand": [],
      "text_mode": "text",
      "slot_pages": [
       {
@@ -4674,28 +4699,28 @@
       "decision": "Run created",
       "rationale": "User chose a flyer in manual mode.",
       "source": "user",
-      "timestamp": "2026-12-01T15:09:10.496160+00:00"
+      "timestamp": "2026-12-01T17:27:03.227482+00:00"
      },
      {
       "step": "strategy",
       "decision": "No prior references found",
       "rationale": "No indexed precedent for this brand+type; used brand defaults. Ingest real brand PDFs to strengthen future grounding.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:10.522533+00:00"
+      "timestamp": "2026-12-01T17:27:03.267282+00:00"
      },
      {
       "step": "strategy",
       "decision": "1 page(s)",
       "rationale": "Requested/default page count for a flyer.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:10.523366+00:00"
+      "timestamp": "2026-12-01T17:27:03.268414+00:00"
      },
      {
       "step": "layout",
       "decision": "Plan via llm",
       "rationale": "Planned a 1-page flyer for 'Flyer for a free printer-care clinic at Northwind: bring your office printer and get it checked.', no prior references found.",
       "source": "agent",
-      "timestamp": "2026-12-01T15:09:10.523373+00:00"
+      "timestamp": "2026-12-01T17:27:03.268426+00:00"
      }
     ],
     "artifacts": [],
@@ -4717,6 +4742,7 @@
     "brand_website": "",
     "questions": null,
     "question_round": 0,
+    "required_copy": [],
     "pages": []
    }
   }
