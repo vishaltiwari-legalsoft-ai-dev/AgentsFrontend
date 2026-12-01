@@ -18,7 +18,7 @@
  */
 
 import type { InboxSheetCheck, InboxStatus } from "@/lib/api";
-import { ago, until } from "../format";
+import { ago, clock, until } from "../format";
 import { Cap, n, word } from "../model";
 
 /** How often the open workspace re-reads the status. The backend reads mail
@@ -45,6 +45,10 @@ export type InboxState =
   | "no_sheet"
   /** A sheet is named but the last check found it cannot be written to. */
   | "sheet_bad"
+  /** Set up, and the global model breaker is holding every inbox: the AI
+   *  service refused the agent's account. Not this inbox's failure, so it is
+   *  never said in red (see `modelPaused`). */
+  | "paused"
   /** Set up, but the last read failed. */
   | "read_failed"
   /** Set up, reading the last 90 days. */
@@ -58,6 +62,9 @@ export function stateOf(s: InboxStatus, opts: { afterDisconnect?: boolean } = {}
   if (!s.gmail.connected) return opts.afterDisconnect ? "disconnected" : "first_run";
   if (!s.sheet.id) return "no_sheet";
   if (s.sheet.check !== "ok") return "sheet_bad";
+  // The global pause outranks everything below it: while it holds, nothing is
+  // read for anyone, and a read it failed is not this inbox's to fix.
+  if (modelPaused(s)) return "paused";
   // A failed read outranks a running backfill: the backfill is what is being
   // interrupted, and the failure is the thing to fix.
   if (s.last_poll.ok === false) return "read_failed";
@@ -68,6 +75,30 @@ export function stateOf(s: InboxStatus, opts: { afterDisconnect?: boolean } = {}
 
 export const isConnected = (s: InboxStatus): boolean => s.gmail.connected;
 export const isSheetOk = (s: InboxStatus): boolean => s.sheet.id !== null && s.sheet.check === "ok";
+
+/** Whether the global model breaker is what is holding this inbox. OWNER
+ *  RULE: red is only for true alarms, and a pause on the agent's own AI
+ *  account is not this reader's failure.
+ *
+ *  Only while mail would otherwise land (Gmail connected, sheet writable):
+ *  a revoked grant or an unwritable sheet is this inbox's own problem and
+ *  keeps its own treatment. A failed last read counts as the breaker's when
+ *  it happened at or after the pause began — the fire that tripped it is
+ *  stamped with the very moment the pause starts, and every fire after is
+ *  skipped without writing a read. A failure from before the pause is this
+ *  inbox's own and keeps its red. With either time missing or unreadable,
+ *  the failure is read as the breaker's. A backend that sends no
+ *  `model_breaker` is never paused. */
+export function modelPaused(s: InboxStatus): boolean {
+  const breaker = s.model_breaker;
+  if (breaker?.open !== true) return false;
+  if (!s.enabled || !isConnected(s) || !isSheetOk(s)) return false;
+  if (s.last_poll.ok !== false) return true;
+  const since = typeof breaker.since === "string" ? Date.parse(breaker.since) : Number.NaN;
+  const at = typeof s.last_poll.at === "string" ? Date.parse(s.last_poll.at) : Number.NaN;
+  if (Number.isNaN(since) || Number.isNaN(at)) return true;
+  return at >= since;
+}
 
 /* ---------------------------------------------------------------- sheet -- */
 
@@ -129,6 +160,105 @@ export function orderingNotice(s: InboxStatus): string | null {
   if (s.sheet.ordering !== "blocked") return null;
   const note: unknown = s.sheet.ordering_note;
   return typeof note === "string" && note.trim() !== "" ? note : null;
+}
+
+/* -------------------------------------------------------------- notices -- */
+
+/** A moment as a clock time in the reader's zone, with the day said only when
+ *  it is not today: "14:05", "14:05 yesterday", "09:30 tomorrow", "14:05 on
+ *  November 26". "" for a timestamp it cannot parse. A pause can outlast a
+ *  day, so a bare clock time would point at the wrong one. */
+export function clockDay(iso: string, now = new Date()): string {
+  const t = clock(iso);
+  if (!t) return "";
+  const d = new Date(iso);
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  // Rounded, so a day either side of a clock change still counts as one.
+  const days = Math.round((startOf(d) - startOf(now)) / 86_400_000);
+  if (days === 0) return t;
+  if (days === -1) return `${t} yesterday`;
+  if (days === 1) return `${t} tomorrow`;
+  return `${t} on ${d.toLocaleDateString("en-US", { day: "numeric", month: "long" })}`;
+}
+
+export type InboxNoticeKind = "model_paused" | "sheet_paused" | "deferred" | "filtered" | "ordering_blocked";
+
+/** One line beside a running pipe. Never a state of its own: the headline and
+ *  the facts read exactly as they would without it. */
+export interface InboxNotice {
+  kind: InboxNoticeKind;
+  /** `attention` is the console's amber, "look at this"; `info` a quiet
+   *  neutral note. There is no red: in none of these is mail lost. */
+  tone: "attention" | "info";
+  text: string;
+  /** A smaller second line, or null. */
+  small: string | null;
+  /** Where it is drawn: under the headline when it is about the pipe as a
+   *  whole, in the Sheet row when it is about the Inbox tab itself. */
+  place: "pipe" | "sheet";
+}
+
+export const MODEL_PAUSED_TEXT =
+  "Summaries are paused — the AI service isn't accepting requests right now. Your mail is safe and queued; rows fill in automatically when it's back.";
+export const DEFERRED_TEXT =
+  "Catching up — new mail is queued and will be added shortly. Nothing is lost.";
+/** OWNER DECISION: a filter on the Inbox tab is fully supported. Said as
+ *  information, and it never asks the reader to remove it. */
+export const FILTERED_TEXT =
+  "Your Inbox tab has a filter on — that's fine. New mail is still added at the top.";
+
+const sheetPausedText = (when: string): string =>
+  `Google Sheets isn't answering for this sheet right now. We'll try again ${when ? `at ${when}` : "shortly"}; your mail is queued.`;
+
+/** The one notice the workspace shows, or `null`.
+ *
+ *  At most one, in this order: the AI service paused (global) > Google Sheets
+ *  not answering for this sheet > a postponed poll > the Inbox tab's order
+ *  (a filter she keeps, or a sort the server could not do). The first is the
+ *  reason nothing else is moving, so it speaks for the rest.
+ *
+ *  Every field is read as possibly missing or malformed: a backend from
+ *  before it sends no key, and that must show nothing. Like `orderingNotice`,
+ *  it is only said while mail is landing — Gmail connected and the sheet
+ *  writable — since "your mail is queued" is not true otherwise, and the
+ *  headline already names the one thing to fix. No notice carries a button:
+ *  each resolves on its own. */
+export function inboxNotice(s: InboxStatus, now = new Date()): InboxNotice | null {
+  if (!s.enabled || !isConnected(s) || !isSheetOk(s)) return null;
+
+  const model = s.model_breaker;
+  if (model?.open === true) {
+    const since = typeof model.since === "string" ? clockDay(model.since, now) : "";
+    return {
+      kind: "model_paused", tone: "attention", place: "pipe",
+      text: MODEL_PAUSED_TEXT, small: since ? `Paused since ${since}` : null,
+    };
+  }
+
+  const sheet = s.sheet_breaker;
+  if (sheet?.open === true) {
+    // A time the clock has already passed is not promised: the next fire
+    // after it is the retry, so it reads "shortly".
+    const until = typeof sheet.open_until === "string" ? sheet.open_until : "";
+    const when = Date.parse(until) > now.getTime() ? clockDay(until, now) : "";
+    return { kind: "sheet_paused", tone: "attention", place: "pipe", text: sheetPausedText(when), small: null };
+  }
+
+  const count = s.deferred?.count;
+  if (typeof count === "number" && count > 0) {
+    return { kind: "deferred", tone: "info", place: "pipe", text: DEFERRED_TEXT, small: null };
+  }
+
+  // The server's own note for `filtered` is not quoted: the panel's sentence
+  // is the owner's, and it is the same whatever the server's wording.
+  if (s.sheet.ordering === "filtered") {
+    return { kind: "filtered", tone: "info", place: "sheet", text: FILTERED_TEXT, small: null };
+  }
+  const blocked = orderingNotice(s);
+  if (blocked) {
+    return { kind: "ordering_blocked", tone: "attention", place: "sheet", text: blocked, small: null };
+  }
+  return null;
 }
 
 /* ------------------------------------------------------------- backfill -- */
@@ -235,6 +365,15 @@ export function headline(
       };
     }
 
+    case "paused":
+      // The notice under this says why, in full; the head only says what is
+      // true for the reader, and that there is nothing for them to do.
+      return {
+        sub: "paused · mail is queued",
+        statement: { pre: "", strong: "Paused", post: " — mail is queued." },
+        lede: "Nothing to do on your side: reading resumes on its own, and nothing already in the sheet is affected.",
+      };
+
     case "read_failed": {
       const when = s.last_poll.at ? ago(s.last_poll.at, now) : "";
       const again = s.next_poll_at ? until(s.next_poll_at, now) : "on the next read";
@@ -298,8 +437,9 @@ export function headline(
 export interface Fact {
   label: string;
   value: string;
-  /** The `st` dot beside the value, for the one fact that has an outcome. */
-  tone?: "done" | "failed";
+  /** The `st` dot beside the value, for the one fact that has an outcome.
+   *  `paused` is the amber of the model breaker, never the red of `failed`. */
+  tone?: "done" | "failed" | "paused";
 }
 
 /** The four figures under "What it has done". Only meaningful once something
@@ -314,7 +454,10 @@ export function facts(s: InboxStatus, now = new Date()): Fact[] {
     {
       label: "Last read",
       value: last,
-      tone: s.last_poll.ok === true ? "done" : s.last_poll.ok === false ? "failed" : undefined,
+      // While paused the dot answers "is reading working right now" in amber,
+      // whatever the last read's own outcome was.
+      tone: modelPaused(s) ? "paused"
+        : s.last_poll.ok === true ? "done" : s.last_poll.ok === false ? "failed" : undefined,
     },
     { label: "Rows written, last 24 h", value: n(s.rows_24h) },
     { label: "Marked needs review", value: n(s.needs_review) },
