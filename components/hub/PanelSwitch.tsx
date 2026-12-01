@@ -33,6 +33,7 @@ import { BlogWorkspace } from "./work/BlogWorkspace";
 import { PrWorkspace } from "./work/PrWorkspace";
 
 import { GraphicsStudioV2 } from "@/components/console/gd2/GraphicsStudioV2";
+import { startTypeFromRoute } from "@/components/console/creative/creativeFlow";
 
 /** The surfaces still rendering their pre-revamp markup with no workspace of
  *  their own. (SEO's classic console and the Blog Writer's desk still render
@@ -45,7 +46,7 @@ function Legacy({ children }: { children: React.ReactNode }) {
 }
 
 export function PanelSwitch({ route }: { route: Route }) {
-  const { user, toast, go, closeWork } = useHub();
+  const { user, toast, go, openWork, closeWork } = useHub();
 
   if (route.work) {
     const agent = agentBySlug(route.work.slug);
@@ -79,9 +80,20 @@ export function PanelSwitch({ route }: { route: Route }) {
       return <InboxWorkspace />;
     }
     const back = () => closeWork();
+    // The studio has no workspace of its own yet, so its route carries one
+    // thing: whether a brochure or a flyer is open instead of the studio. The
+    // route is the truth for that, which is what lets a Home chip, a Ctrl K
+    // entry and a reload all land on the same setup screen.
     return (
       <Legacy>
-        {agent.id === "a1" && <GraphicsStudioV2 onToast={toast} onBack={back} />}
+        {agent.id === "a1" && (
+          <GraphicsStudioV2
+            onToast={toast}
+            onBack={back}
+            startType={startTypeFromRoute(route.work)}
+            onStartType={(type) => openWork("art", "", type ?? "")}
+          />
+        )}
       </Legacy>
     );
   }

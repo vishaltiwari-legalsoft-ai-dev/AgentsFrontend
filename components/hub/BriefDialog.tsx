@@ -22,6 +22,8 @@ import {
   type BwBrand, type GdBrandOption,
 } from "@/lib/api";
 import { useLoadSession } from "@/lib/load";
+import { COPY, PIECE_TYPES, PIECE_WORDS } from "@/components/console/creative/creativeCopy";
+import { handBrief, type PieceType } from "@/components/console/creative/creativeFlow";
 import { Ic } from "./Sprite";
 import { AGENTS, WORKSPACE_SLUG, agentById, type HubAgent } from "./model";
 import type { ToastFn } from "./context";
@@ -209,6 +211,15 @@ export function BriefDialog({
     }
   }, [text, facts, brand, who, onQueued, onClose, onToast, onOpenWork]);
 
+  // Leave the dialog for the brochure or flyer setup screen. No run is filed
+  // here: that screen files one when the person asks for a plan.
+  const startPiece = useCallback((type: PieceType) => {
+    if (inFlight.current) return;
+    handBrief(text);
+    onClose();
+    onOpenWork("art", "", type);
+  }, [text, onClose, onOpenWork]);
+
   const agent = agentById(who);
 
   return (
@@ -280,6 +291,21 @@ export function BriefDialog({
             />
             {err && <p className="err">{err}</p>}
           </label>
+
+          {/* A brochure or flyer typed here used to be filed as a social run.
+              The two links open their own setup screen, with what has been
+              typed so far carried into its brief; nothing is filed. */}
+          {who === "a1" && (
+            <p className="brief-other">
+              {COPY.briefDialog.hint}
+              {PIECE_TYPES.map((piece) => (
+                <span key={piece}>
+                  {" "}
+                  <button type="button" onClick={() => startPiece(piece)}>{PIECE_WORDS[piece].Piece}</button>
+                </span>
+              ))}
+            </p>
+          )}
 
           {who === "a13" && (
             <>

@@ -1225,6 +1225,10 @@ export interface GdBrandSummary {
   primary_colors: string[];
   has_kit: boolean;
   reference_count: number;
+  /** The kit's website, when the list reply carries one. The brochure and
+   *  flyer setup pre-fills its contact details from it; absent, nothing is
+   *  pre-filled. */
+  website?: string;
 }
 
 export interface GdBrandAsset { path: string; url: string; name: string }
@@ -1286,6 +1290,7 @@ const brandSummary = (raw: RawBrandSummary): GdBrandSummary => ({
   primary_colors: Array.isArray(raw.primary_colors) ? raw.primary_colors : [],
   has_kit: raw.has_kit ?? false,
   reference_count: raw.reference_count ?? 0,
+  ...(typeof raw.website === "string" && raw.website.trim() ? { website: raw.website.trim() } : {}),
 });
 
 /** A brand detail as the backend actually sent it — every field optional, the
@@ -1662,6 +1667,13 @@ export async function gdSubjectUpload(
 // Standard social posts use the Graphics Studio editor (gd* above). Everything
 // else routes to the dedicated Creative Agent: plan → review → generate a real
 // PDF / PPTX / image set, manually or autonomously. Backed by /api/creative.
+//
+// Brochure and flyer carry more than the other three: the plan is a list of
+// pages made of text slots, facts the user supplied are printed as written,
+// and each made page comes back with a preview and its flags. Every field of
+// that contract is optional here on purpose — the frontend deploys minutes
+// before the backend (Vercel 1 min vs Cloud Run 4–6 min), and a screen that
+// reads a field the old reply does not carry must say so, never invent it.
 
 export interface CreativeTypeMeta {
   key: string;
@@ -1691,27 +1703,194 @@ export interface CreativeDecision {
   timestamp: string;
 }
 
+/** The two paper sizes a brochure or flyer is made at. */
+export type CreativePaperSize = "letter" | "a4";
+
 export interface CreativeArtifact {
   name: string;
   mime: string;
   ref: string;
   bytes: number;
   url: string;
+  /** False when the file is not wholly a model's work; `fallback_reason` is
+   *  the backend's own sentence for why. */
+  ai?: boolean;
+  fallback_reason?: string | null;
+  /** Brochure and flyer PDFs. `photos_ai` is about the photos only — false
+   *  when a page carries a stand-in the image model did not make.
+   *  `copy_source` says who wrote the words; `paper_size` and `page_count` are
+   *  what the file was made at. */
+  photos_ai?: boolean;
+  copy_source?: string;
+  paper_size?: string;
+  page_count?: number;
+}
+
+/* What the user supplied, printed as written. The planner never rewrites
+   these; a part it could not place comes back in `plan.unplaced_copy`. */
+export interface CreativeContact { name?: string; phone?: string; email?: string; website?: string; address?: string }
+export interface CreativeTestimonial { quote?: string; author?: string; role?: string }
+export interface CreativeEventFacts { date?: string; time?: string; venue?: string; speaker?: string }
+export interface CreativeCta { label?: string; url?: string }
+
+export interface CreativeFacts {
+  contact?: CreativeContact;
+  testimonial?: CreativeTestimonial;
+  /** The user's own copy, already split into parts on blank lines. */
+  final_copy?: string[];
+  /** "exact_only": the plan holds only the user's words (`plan.source` is
+   *  then "manual"). */
+  copy_mode?: "assist" | "exact_only";
+  event?: CreativeEventFacts;
+  price_line?: string;
+  cta?: CreativeCta;
+}
+
+/** An optional extra the piece could carry that the user has not given.
+ *  `key` is a facts path ("contact.phone", "testimonial", "event.date"…). */
+export interface CreativeNeed {
+  key: string;
+  label: string;
+  /** The plan page it would land on, and the slots it would fill there. Null
+   *  page and no slots when it needs a page of its own. */
+  page_index?: number | null;
+  slot_keys?: string[] | null;
+  status?: "open" | "filled";
+}
+
+/** Something the plan left out because it was not supplied. `key` is the key
+ *  of the question that asked for it. */
+export interface CreativeLeftOut {
+  key: string;
+  label: string;
+}
+
+export interface CreativePlanSlot {
+  key: string;
+  label: string;
+  value: string;
+  multiline?: boolean;
+  /** The suggested length. Longer text is set smaller, within limits. */
+  max_chars?: number | null;
+  /** Whose words: "user" (supplied, printed as given), "agent" (the agent's
+   *  wording of supplied material) or "brand" (from the brand kit). */
+  origin?: string;
+  optional?: boolean;
+}
+
+/** One plan page as the review draws it: `plan.slot_pages[]`. `index` is the
+ *  plan index (0 = the cover, or the flyer) — the name save, render and
+ *  refusals use for the page. */
+export interface CreativePlanPage {
+  index: number;
+  title: string;
+  template?: string;
+  slots: CreativePlanSlot[];
+  image?: { kind: string; scene?: string | null } | null;
+}
+
+export interface CreativePageFlag {
+  code: string;
+  message: string;
+}
+
+/** One rendered page of a brochure or flyer. Copy that continues onto another
+ *  page gives two rendered pages one `plan_index`: that is the plan page whose
+ *  words they carry. */
+export interface CreativeRunPage {
+  index: number;
+  plan_index?: number;
+  title: string;
+  /** "waiting" | "making" | "done". */
+  status?: string;
+  preview_url?: string | null;
+  flags?: CreativePageFlag[];
+}
+
+/** One thing the planner asks for instead of inventing it. */
+export interface CreativeQuestion {
+  key: string;
+  question: string;
+  why?: string;
+  example?: string;
+  /** A short name, for lists of what was left out. */
+  label?: string;
+  /** "line" (one answer), "list" (several, one per line) or "choice". */
+  kind?: string;
+  choices?: { value: string; label: string }[];
+}
+
+/** A round of questions: what the run holds while it waits for answers, and
+ *  no plan. `round` counts from 1. */
+export interface CreativeQuestionRound {
+  status: string;
+  questions: CreativeQuestion[];
+  /** What the planner did find in the brief, the details and the brand kit. */
+  understood?: string[];
+  round?: number;
+  reason?: string;
+  variant?: string;
 }
 
 export interface CreativePlan {
   creative_type: string;
   count: number;
+  /** Brochure and flyer: "llm" (the agent wrote words on these pages) or
+   *  "manual" (none of the words are the agent's). The other three types say
+   *  "agent+llm" or "template". */
   source: string;
   grounded: boolean;
   rationale: string;
   decisions: CreativeDecision[];
   frames?: { index: number; role: string; headline: string; body: string; visual: string }[];
   slides?: { index: number; title: string; bullets: string[]; notes: string }[];
-  sections?: { heading: string; body: string; bullets: string[] }[];
   cover?: { title: string; subtitle?: string; visual?: string };
   inline?: { caption: string; visual: string }[];
-  contact?: { line: string };
+  /* Brochure and flyer: the planner's template-shaped plan (`type`, `source`,
+     `cover`, `pages`, `variant`… — `creative/types.py` on the backend) plus
+     the view the API adds for the client: `slot_pages`, `needs` rows,
+     `unplaced_copy`, `left_out`, `dropped_copy`, `paper_size`, `image_count`.
+     The client reads the view; the template-shaped `pages` are not its to
+     interpret. */
+  type?: "brochure" | "flyer";
+  pages?: unknown[];
+  /** Every printed page in order, cover first, each as text slots. */
+  slot_pages?: CreativePlanPage[];
+  needs?: CreativeNeed[];
+  /** Parts of the USER's own copy the plan could not place. Theirs to paste. */
+  unplaced_copy?: string[];
+  left_out?: CreativeLeftOut[];
+  /** Lines the AGENT drafted that could not be traced to anything the user
+   *  gave, so the planner dropped them. Never the user's copy, and never
+   *  offered back for pasting. */
+  dropped_copy?: string[];
+  /** Paid image calls for the whole document — not one per page. */
+  image_count?: number;
+  /** Flyer: "event" | "service" | "promo". */
+  variant?: string;
+  paper_size?: string;
+}
+
+export interface CreativeProgress {
+  done: number;
+  /** Rendered pages. More than the plan's pages when copy runs onto another. */
+  total: number;
+  /** "idle" | "generating" | "failed" | "done". A page being set again also
+   *  reads "generating", with `mode: "page_render"`. */
+  state?: string;
+  mode?: string;
+  /** Why it failed, in a sentence written for the reader. */
+  reason?: string;
+  started_at?: string;
+  /** Heartbeat: when the backend last touched this generation. */
+  updated_at?: string;
+  /** The server's own verdict that a "generating" run has stopped beating and
+   *  may be made again. Never inferred on the client: a timer that guessed
+   *  wrong during a long but live generation would bill twice. */
+  stale?: boolean;
+  /** The press this generation belongs to. */
+  press_id?: string;
+  spend?: { image_calls?: number | null; pages_rendered?: number };
 }
 
 export interface CreativeRun {
@@ -1725,26 +1904,49 @@ export interface CreativeRun {
   text_mode?: "text" | "images_only";
   autonomous: boolean;
   autonomous_ack: boolean;
-  state: "INTENT" | "STRATEGY" | "LAYOUT" | "OUTPUT" | "DONE";
+  /** "AWAITING_ANSWERS": the planner asked instead of writing — `questions`
+   *  holds the round and `plan` is null. */
+  state: "INTENT" | "STRATEGY" | "LAYOUT" | "OUTPUT" | "DONE" | "AWAITING_ANSWERS";
   brief: string;
   intent: Record<string, unknown>;
   plan: CreativePlan | null;
+  /** Saving edits clears it: an edited plan is approved again before it is made. */
   plan_approved: boolean;
   references: RefRecord[];
   grounding: string;
   decision_log: CreativeDecision[];
   artifacts: CreativeArtifact[];
   /** Live generation progress (present while/after Step 4 runs). */
-  progress?: { done: number; total: number; state?: string };
+  progress?: CreativeProgress;
+  /** Brochure and flyer: one row per rendered page. */
+  pages?: CreativeRunPage[];
+  /** Brochure and flyer: the open question round, or null. */
+  questions?: CreativeQuestionRound | null;
+  question_round?: number;
 }
 
-export const creativeTypes = () =>
-  getJson<{
-    types: CreativeTypeMeta[];
-    steps: CreativeStep[];
-    autonomous_warning: string;
-    engines: Record<string, boolean>;
-  }>("/api/creative/types");
+export interface CreativeTypesReply {
+  types: CreativeTypeMeta[];
+  steps: CreativeStep[];
+  autonomous_warning: string;
+  engines: Record<string, boolean>;
+  /** The paper sizes the backend makes brochures and flyers at. Absent on a
+   *  backend that does not take a size, and then none is offered. */
+  paper_sizes?: string[];
+  default_paper_size?: string;
+}
+
+export const creativeTypes = () => getJson<CreativeTypesReply>("/api/creative/types");
+
+/** What a brochure or flyer run takes beyond the brief. `page_count` is the
+ *  printed pages, cover included, and a brochure's only (a flyer with one is
+ *  refused); leave it out to let the agent decide. It is honoured when the
+ *  material can fill it — otherwise the planner asks. */
+export interface CreativePieceInputs {
+  facts?: CreativeFacts;
+  paper_size?: CreativePaperSize;
+  page_count?: number | null;
+}
 
 export const creativeCreate = (body: {
   creative_type: string;
@@ -1752,15 +1954,40 @@ export const creativeCreate = (body: {
   brief?: string;
   autonomous?: boolean;
   text_mode?: "text" | "images_only";
-}) => postJson<CreativeRun>("/api/creative/runs", body);
+} & CreativePieceInputs) => postJson<CreativeRun>("/api/creative/runs", body);
 
-export const creativeGet = (id: string) => getJson<CreativeRun>(`/api/creative/runs/${id}`);
+export const creativeGet = (id: string, opts?: RequestOptions) =>
+  getJson<CreativeRun>(`/api/creative/runs/${id}`, opts);
+
+/** Change what an open run was asked for, before planning it again. `facts`
+ *  and `page_count` replace what the run holds when sent; a new brief starts
+ *  the planner's questions afresh. */
+export const creativeIntent = (id: string, body: { brief?: string } & CreativePieceInputs) =>
+  postJson<CreativeRun>(`/api/creative/runs/${id}/intent`, body);
 
 export const creativeAcknowledge = (id: string) =>
   postJson<CreativeRun>(`/api/creative/runs/${id}/acknowledge`, {});
 
-export const creativePlan = (id: string, body: { count?: number | null; use_llm?: boolean } = {}) =>
-  postJson<CreativeRun>(`/api/creative/runs/${id}/plan`, body);
+/** Plan the run. For a brochure or flyer the reply is a plan, or — when the
+ *  material is thin — a round of questions and no plan (`state:
+ *  "AWAITING_ANSWERS"`). `proceed_with_gaps` plans without asking, leaving
+ *  out what is missing; when even that is not possible the call is refused
+ *  with `code: "not_enough_material"`. */
+export const creativePlan = (
+  id: string,
+  body: { count?: number | null; use_llm?: boolean; flyer_kind?: string; proceed_with_gaps?: boolean } = {},
+) => postJson<CreativeRun>(`/api/creative/runs/${id}/plan`, body);
+
+/** An answer to one of the planner's questions: text, or lines for a list. */
+export type CreativeAnswer = string | string[];
+
+/** Answer the planner's questions and plan again. The reply is the whole run:
+ *  a plan, or the questions still open. Same `proceed_with_gaps` and
+ *  `not_enough_material` as `creativePlan`. */
+export const creativeAnswer = (
+  id: string,
+  body: { answers: Record<string, CreativeAnswer>; proceed_with_gaps?: boolean },
+) => postJson<CreativeRun>(`/api/creative/runs/${id}/answers`, body);
 
 /** Carousel text mode: push the user's exact per-slide headline/sub-text into the
  *  plan before generation. */
@@ -1769,11 +1996,42 @@ export const creativeUpdatePlanText = (
   frames: { index: number; headline?: string; body?: string }[],
 ) => postJson<CreativeRun>(`/api/creative/runs/${id}/plan/text`, { frames });
 
+/** One page's edited words: only the slots that changed. */
+export interface CreativePageEdit {
+  index: number;
+  slots: { key: string; value: string }[];
+}
+
+/** Brochure and flyer: save slot edits, supplied facts and the paper size in
+ *  one call. Slots not named are left as they were, the facts sent replace
+ *  the run's, and the reply's plan is the truth — and needs approving again.
+ *  Text that cannot fit even at the smallest size is refused with `code:
+ *  "text_cannot_fit"` and `errors: [{page_index, slot_key, chars_over}]`;
+ *  while a generation runs it is refused with `generation_in_progress`. */
+export const creativeSavePlan = (
+  id: string,
+  body: { pages?: CreativePageEdit[]; facts?: CreativeFacts; paper_size?: CreativePaperSize },
+) => postJson<CreativeRun>(`/api/creative/runs/${id}/plan/text`, body);
+
 export const creativeApprove = (id: string) =>
   postJson<CreativeRun>(`/api/creative/runs/${id}/plan/approve`, {});
 
-export const creativeGenerate = (id: string) =>
-  postJson<CreativeRun>(`/api/creative/runs/${id}/generate`, {});
+/** `pressId` names the press that asked for this generation, so a second call
+ *  while one is running is refused with `code: "generation_in_progress"`
+ *  instead of paying for the images twice. */
+export const creativeGenerate = (id: string, pressId?: string) =>
+  postJson<CreativeRun>(`/api/creative/runs/${id}/generate`, pressId ? { press_id: pressId } : {});
+
+/** Set one made page again from its words; `index` is the plan index.
+ *  Generates no image; the reply is the whole run, rebuilt with the photos
+ *  the last make used. Refuses text that cannot fit the same way
+ *  `creativeSavePlan` does, and with `code: "photos_missing"` when those
+ *  photos are no longer held. */
+export const creativeRenderPage = (
+  id: string,
+  index: number,
+  slots: { key: string; value: string }[],
+) => postJson<CreativeRun>(`/api/creative/runs/${id}/pages/${index}/render`, { slots });
 
 export const creativeAutonomous = (
   id: string,

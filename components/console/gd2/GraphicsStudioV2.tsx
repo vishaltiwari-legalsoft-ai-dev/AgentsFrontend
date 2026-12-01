@@ -7,6 +7,8 @@ import type { DragMarker, TextNodeSpec } from "@/components/console/stage3/Konva
 // Non-social types route to the existing Creative Agent rail — same engine
 // contract the classic studio uses; V2 only supplies the entry point.
 import { CreativeAgent } from "@/components/console/CreativeAgent";
+import { COPY, SOCIAL_TYPE } from "@/components/console/creative/creativeCopy";
+import { isPieceType, takeBrief, typeRow, type PieceType } from "@/components/console/creative/creativeFlow";
 import { runAutoPilot, type AutoAccept, type AutoPilotApi, type AutoStage, type StageOutcome } from "./autoPilot";
 import { PlanReview } from "./PlanReview";
 import { StyleGallery } from "./StyleGallery";
@@ -81,7 +83,7 @@ const DEFAULT_LAYOUT_W = 0.42;
 /* Visible build stamp on the setup screen — the fast answer to "we're seeing
    different things": two people reading different stamps are on different
    deployments, no matter what the URL bar says. Bump on notable releases. */
-const STUDIO_BUILD = "2026-07-14.7";
+const STUDIO_BUILD = "2026-12-01.1";
 
 /* Compact glyphs for the Step-3 placement segment — the shaded half of each
    square shows which zone of the image the text will occupy. */
@@ -163,16 +165,32 @@ const STAGE_HINTS: Record<number, string> = {
   4: "Pick your logo and its corner, then Generate composite.",
 };
 
+/** Longest brief the setup screens take. */
+const BRIEF_MAX = 10000;
+
 export function GraphicsStudioV2({
   onToast,
   onBack,
+  startType = null,
+  onStartType,
 }: {
   onToast: ToastFn;
   onBack?: () => void;
+  /** The brochure or flyer flow the route asks for (`#/w/art/brochure`), so a
+   *  Home chip, a Ctrl K entry and a reload all land on its setup screen. */
+  startType?: PieceType | null;
+  /** Move the route to a flow, or back to the studio with null. Without it
+   *  (the classic console) the choice is kept here instead. */
+  onStartType?: (type: PieceType | null) => void;
 }) {
   /* ---------------- state ---------------- */
   const [phase, setPhase] = useState<"setup" | "studio">("setup");
   const [brands, setBrands] = useState<GdBrandSummary[]>([]);
+  // The brochure and flyer setup draws its own brand picker from this list, so
+  // it needs to know a list that is still loading from one that failed.
+  const [brandsLoad, setBrandsLoad] = useState<{ phase: "loading" | "ready" | "failed"; error: string | null }>(
+    { phase: "loading", error: null },
+  );
   const [brandId, setBrandId] = useState<string>("");
   // Every brand seen recently (list reads and this member's own saves) — a
   // read from a Cloud Run instance whose list cache is behind must not drop
@@ -202,6 +220,7 @@ export function GraphicsStudioV2({
   // Creative-type routing: "social" stays in this 4-step studio; any other
   // key opens the dedicated Creative Agent (brochure / carousel / PPTX / blog).
   const [creaTypes, setCreaTypes] = useState<CreativeTypeMeta[]>([]);
+  const [creaTypesFailed, setCreaTypesFailed] = useState(false);
   const [creaType, setCreaType] = useState<string>("social");
   const [launchedCreative, setLaunchedCreative] = useState(false);
 
@@ -277,11 +296,27 @@ export function GraphicsStudioV2({
     setBrands(merged.brands);
     setBrandNames((n) => ({ ...n, ...Object.fromEntries(merged.brands.map((b) => [b.brand_id, b.name])) }));
     setBrandId((b) => settleBrandPick(b, merged.brands, r.default).brandId);
+    setBrandsLoad({ phase: "ready", error: null });
+  }, []);
+
+  // A list already on screen stays on screen when a later read fails; only a
+  // list that never arrived is "failed".
+  const brandsFailed = useCallback((e: unknown) => {
+    const error = e instanceof Error && e.message.trim() ? e.message : null;
+    setBrandsLoad((s) => (s.phase === "ready" ? s : { phase: "failed", error }));
   }, []);
 
   useEffect(() => {
-    loadBrands().catch(fail);
-  }, [loadBrands, fail, kitRev]);
+    loadBrands().catch((e: unknown) => {
+      fail(e);
+      brandsFailed(e);
+    });
+  }, [loadBrands, fail, brandsFailed, kitRev]);
+
+  const retryBrands = useCallback(() => {
+    setBrandsLoad({ phase: "loading", error: null });
+    loadBrands().catch(brandsFailed);
+  }, [loadBrands, brandsFailed]);
 
   // An open studio picks up brands other members add: the picker reads the
   // list again when it is focused or opened, at most once per refresh gap.
@@ -294,13 +329,32 @@ export function GraphicsStudioV2({
   const brandMissing = settleBrandPick(brandId, brands, "").missing;
   const missingBrandName = brandNames[brandId] || "The brand you picked";
 
-  // Creative-Agent types for the setup picker (additive; failure is silent so
-  // the social studio still works if the rail isn't reachable).
-  useEffect(() => {
+  // Creative-Agent types for the setup row. The social studio still works when
+  // the rail isn't reachable, so a failure is a quiet line with a retry under
+  // the row — not a toast, and not silence that leaves "Social post" looking
+  // like the only thing there is.
+  const loadCreaTypes = useCallback(() => {
+    setCreaTypesFailed(false);
     creativeTypes()
       .then((d) => setCreaTypes(d.types))
-      .catch(() => undefined);
+      .catch(() => setCreaTypesFailed(true));
   }, []);
+
+  useEffect(() => {
+    loadCreaTypes();
+  }, [loadCreaTypes]);
+
+  // A brief typed in the hub's brief dialog, handed over as its "Brochure" or
+  // "Flyer" link changed the route.
+  useEffect(() => {
+    if (!startType) return;
+    const handed = takeBrief();
+    if (handed) setBrief(handed.slice(0, BRIEF_MAX));
+  }, [startType]);
+
+  // The flow on screen instead of the studio, if any. Brochure and flyer live
+  // in the route so they survive a reload; the other types are kept here.
+  const openCreative: string | null = startType ?? (launchedCreative && creaType !== "social" ? creaType : null);
 
   useEffect(() => {
     if (!brandId) return;
@@ -1157,24 +1211,87 @@ export function GraphicsStudioV2({
     autoStopped.current = false;
   };
 
+  /* Open one of the other creative types from the setup row. Brochure and
+     flyer draw their own brand picker, so a brand that has left the list is
+     theirs to say; the other three are filed against the brand chosen here. */
+  const openType = (key: string) => {
+    if (isPieceType(key)) {
+      if (onStartType) {
+        onStartType(key);
+        return;
+      }
+    } else if (brandMissing) {
+      onToast(COPY.studio.brandGone(missingBrandName), "warn");
+      return;
+    }
+    setCreaType(key);
+    setLaunchedCreative(true);
+  };
+
+  const closeCreative = () => {
+    setLaunchedCreative(false);
+    setCreaType(SOCIAL_TYPE);
+    if (startType) onStartType?.(null);
+  };
+
+  const pickedBrand = brands.find((b) => b.brand_id === brandId);
+
+  /* Outside `.gd2` on purpose: the sheet is the console's dialog, drawn with
+     the console's controls, and `.gd2`'s own button/input resets would restyle
+     it. */
+  const kitSheetEl = (
+    <BrandKitSheet
+      open={kitSheet.open}
+      brandId={kitSheet.brandId}
+      viewer={user ?? {}}
+      onToast={onToast}
+      onClose={() => setKitSheet((s) => ({ ...s, open: false }))}
+      onSaved={(b) => {
+        // The save reply is proof the brand exists: hold it in the picker
+        // and keep it chosen, even when the refetch below lands on an
+        // instance whose list cache predates it.
+        const row = brandSummaryOf(b);
+        brandSightings.current = noteBrand(brandSightings.current, row, Date.now());
+        setBrands((list) => placeBrand(list, row));
+        setBrandNames((n) => ({ ...n, [row.brand_id]: row.name }));
+        setBrandId(row.brand_id);
+        setKitRev((r) => r + 1);
+      }}
+      onArchived={(archivedId) => {
+        brandSightings.current = forgetBrand(brandSightings.current, archivedId);
+        setBrands((list) => list.filter((b) => b.brand_id !== archivedId));
+        if (brandId === archivedId) setBrandId("");
+        setKitRev((r) => r + 1);
+      }}
+    />
+  );
+
   /* ------------- Creative Agent route (non-social types) ------------- */
-  if (launchedCreative && creaType !== "social") {
+  if (openCreative) {
     return (
-      <CreativeAgent
-        brandId={brandId || null}
-        brandName={brands.find((b) => b.brand_id === brandId)?.name}
-        creativeType={creaType}
-        onToast={onToast}
-        onBack={() => setLaunchedCreative(false)}
-      />
+        <CreativeAgent
+          brandId={brandId || null}
+          brandName={pickedBrand?.name}
+          creativeType={openCreative}
+          brief={brief}
+          onBriefChange={setBrief}
+          briefMax={BRIEF_MAX}
+          brands={brands}
+          brandsLoad={brandsLoad}
+          missingBrandName={brandMissing ? missingBrandName : null}
+          onBrandChange={setBrandId}
+          onRefreshBrands={refreshBrands}
+          onRetryBrands={retryBrands}
+          onOpenType={openType}
+          onToast={onToast}
+          onBack={closeCreative}
+        />
     );
   }
 
   /* ---------------- setup screen ---------------- */
   if (phase === "setup" || !run || !cfg) {
-    const isSocial = creaType === "social";
-    const briefMax = 10000;
-    const overBrief = brief.length >= briefMax;
+    const overBrief = brief.length >= BRIEF_MAX;
     return (
       <>
       <div className="gd2">
@@ -1191,8 +1308,8 @@ export function GraphicsStudioV2({
                 that’s <span className="gdx-accent">unmistakably yours</span>
               </h1>
               <p className="gdx-sub">
-                Describe your idea in simple words.<br className="gdx-subbr" />
-                Our AI crafts the design, the copy, and the visuals — in seconds.
+                Describe your idea in plain words.<br className="gdx-subbr" />
+                {" "}The studio drafts the design, the copy and the visuals, and you approve each step.
               </p>
             </div>
 
@@ -1202,8 +1319,7 @@ export function GraphicsStudioV2({
                 className="gdx-card gdx-form"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (isSocial) start();
-                  else if (!brandMissing) setLaunchedCreative(true);
+                  start();
                 }}
               >
                 <div className="gdx-field">
@@ -1248,7 +1364,7 @@ export function GraphicsStudioV2({
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
                       New brand
                     </button>
-                    {brands.find((b) => b.brand_id === brandId)?.editable ? (
+                    {pickedBrand?.editable ? (
                       <button
                         type="button"
                         className="gdx-attachbtn"
@@ -1261,43 +1377,50 @@ export function GraphicsStudioV2({
                   </div>
                 </div>
 
+                {/* Every type is on the page, not folded into a select that
+                    opens on "Social Post". This form is the social post's; any
+                    other button opens that flow at once, with the brief typed
+                    below carried into it. */}
+                <div className="gdx-field" role="group" aria-labelledby="gd2type-label">
+                  <span className="gdx-label" id="gd2type-label">{COPY.studio.typeLabel}</span>
+                  <div className="gdx-types">
+                    <button type="button" className="gdx-typebtn" aria-pressed="true">{COPY.studio.social}</button>
+                    {typeRow(creaTypes).map((t) => (
+                      <button
+                        key={t.key}
+                        type="button"
+                        className="gdx-typebtn"
+                        aria-pressed="false"
+                        onClick={() => openType(t.key)}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="gdx-typenote">{COPY.studio.socialNote}</p>
+                  {creaTypesFailed ? (
+                    <p className="gdx-typenote" role="status">
+                      {COPY.studio.typesFailed}{" "}
+                      <button type="button" className="gdx-typeretry" onClick={loadCreaTypes}>{COPY.tryAgain}</button>
+                    </p>
+                  ) : null}
+                </div>
+
                 <div className="gdx-field">
-                  <div className={isSocial ? "gdx-row" : undefined}>
-                    <div>
-                      <label className="gdx-label" htmlFor="gd2type">Type of creative</label>
-                      <div className="gdx-control">
-                        <span className="gdx-lead gdx-ic--violet" aria-hidden="true">
-                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><path d="M16.5 3.5l4 4L8 20l-4.5 1L4.5 16.5 16.5 3.5z" /><path d="M14 6l4 4" /></svg>
-                        </span>
-                        <select id="gd2type" value={creaType} onChange={(e) => setCreaType(e.target.value)}>
-                          <option value="social">Social Post</option>
-                          {creaTypes.map((t) => (
-                            <option key={t.key} value={t.key}>{t.label}</option>
-                          ))}
-                        </select>
-                        <svg className="gdx-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-                      </div>
-                    </div>
-                    {isSocial ? (
-                      <div>
-                        <label className="gdx-label" htmlFor="gd2aspect">Aspect ratio</label>
-                        <div className="gdx-control">
-                          <span className="gdx-lead gdx-ic--blue" aria-hidden="true">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5" /><circle cx="9" cy="9.5" r="1.6" /><path d="M20 15l-4.5-4L6 20" /></svg>
-                          </span>
-                          <select id="gd2aspect" value={aspect} onChange={(e) => setAspect(e.target.value)}>
-                            {cfg?.aspect_ratios.map((a) => (
-                              <option key={a.ar} value={a.ar}>{a.label} · {a.dimensions}</option>
-                            ))}
-                          </select>
-                          <svg className="gdx-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-                        </div>
-                      </div>
-                    ) : null}
+                  <label className="gdx-label" htmlFor="gd2aspect">Aspect ratio</label>
+                  <div className="gdx-control">
+                    <span className="gdx-lead gdx-ic--blue" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5" /><circle cx="9" cy="9.5" r="1.6" /><path d="M20 15l-4.5-4L6 20" /></svg>
+                    </span>
+                    <select id="gd2aspect" value={aspect} onChange={(e) => setAspect(e.target.value)}>
+                      {cfg?.aspect_ratios.map((a) => (
+                        <option key={a.ar} value={a.ar}>{a.label} · {a.dimensions}</option>
+                      ))}
+                    </select>
+                    <svg className="gdx-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
                   </div>
                 </div>
 
-                {isSocial ? (
                   <div className="gdx-field">
                     <label className="gdx-label" htmlFor="gd2brief">
                       What’s this about? <span className="gdx-opt">(optional)</span>
@@ -1306,7 +1429,7 @@ export function GraphicsStudioV2({
                       <textarea
                         id="gd2brief"
                         rows={2}
-                        maxLength={briefMax}
+                        maxLength={BRIEF_MAX}
                         value={brief}
                         placeholder="e.g. Diwali offer — 20% off contract review for new clients"
                         onChange={(e) => setBrief(e.target.value)}
@@ -1317,8 +1440,8 @@ export function GraphicsStudioV2({
                           }
                         }}
                       />
-                      <span className={`gdx-counter${overBrief ? " gdx-counter--max" : brief.length >= briefMax - 150 ? " gdx-counter--warn" : ""}`}>
-                        {brief.length} / {briefMax}
+                      <span className={`gdx-counter${overBrief ? " gdx-counter--max" : brief.length >= BRIEF_MAX - 150 ? " gdx-counter--warn" : ""}`}>
+                        {brief.length} / {BRIEF_MAX}
                       </span>
                     </div>
                     <div className="gdx-attach">
@@ -1353,16 +1476,12 @@ export function GraphicsStudioV2({
                       ) : null}
                     </div>
                   </div>
-                ) : null}
 
-                {isSocial ? (
                   <label className="gdx-auto" title="The studio plans all four steps from your brief; you review before anything runs">
                     <input type="checkbox" checked={autoMode} onChange={(e) => setAutoMode(e.target.checked)} />
                     <span className="gdx-auto-txt"><b>✦ Auto mode</b> — plan the whole creative from my brief</span>
                   </label>
-                ) : null}
 
-                {isSocial ? (
                   <button className="gdx-generate" type="submit" disabled={busy !== null || !cfg || brandMissing}>
                     {busy ? (
                       <><span className="gdx-spin" aria-hidden="true" />{busy}</>
@@ -1374,17 +1493,8 @@ export function GraphicsStudioV2({
                       </>
                     )}
                   </button>
-                ) : (
-                  <button className="gdx-generate" type="submit" disabled={brandMissing}>
-                    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1.5c.5 4.6 4.4 8.5 9 9-4.6.9-8.5 4.4-9 9-.5-4.6-4.4-8.5-9-9 4.6-.9 8.5-4.4 9-9z" /></svg>
-                    Open the Creative Agent
-                    <svg className="gdx-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6" /></svg>
-                  </button>
-                )}
 
-                {isSocial ? (
-                  <p className="gdx-hint"><kbd>Ctrl + Enter</kbd> to generate instantly</p>
-                ) : null}
+                <p className="gdx-hint"><kbd>Ctrl + Enter</kbd> to generate instantly</p>
                 <p className="gdx-hint" style={{ opacity: 0.45 }} title="Which frontend build this browser is running">
                   build {STUDIO_BUILD}
                 </p>
@@ -1420,7 +1530,7 @@ export function GraphicsStudioV2({
                 <div className="gdx-side-div" />
                 <div className="gdx-side-foot">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 2.5l7.5 3v5.5c0 5-3.4 8.6-7.5 10-4.1-1.4-7.5-5-7.5-10V5.5L12 2.5z" /><path d="M9 12l2 2 4-4.5" /></svg>
-                  100% on-brand. Always.
+                  Built from your brand kit.
                 </div>
               </aside>
             </div>
@@ -1443,54 +1553,16 @@ export function GraphicsStudioV2({
                 <div><h4>Your brand, always</h4><p>Consistent fonts, colors and messaging</p></div>
               </div>
               <div className="gdx-feature">
-                <span className="gdx-ic gdx-ic--peach" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4.5 13.5H11l-1 8.5L19.5 10H13l0-8z" /></svg>
-                </span>
-                <div><h4>Blazing fast</h4><p>From idea to finished in under 30 seconds</p></div>
-              </div>
-              <div className="gdx-feature">
                 <span className="gdx-ic gdx-ic--green" aria-hidden="true">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5" /><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" /><circle cx="12" cy="15.5" r="1.4" /></svg>
                 </span>
                 <div><h4>Secure &amp; private</h4><p>Your data is encrypted and never shared</p></div>
               </div>
-              <div className="gdx-feature">
-                <span className="gdx-ic gdx-ic--peach" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9.5" /><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0" /><path d="M9 9.5h.01M15 9.5h.01" /></svg>
-                </span>
-                <div><h4>Loved by creators</h4><p>Trusted by 10,000+ brands worldwide</p></div>
-              </div>
             </div>
           </div>
         </div>
       </div>
-      {/* Outside `.gd2` on purpose: the sheet is the console's dialog, drawn
-          with the console's controls, and `.gd2`'s own button/input resets
-          would restyle it. */}
-      <BrandKitSheet
-        open={kitSheet.open}
-        brandId={kitSheet.brandId}
-        viewer={user ?? {}}
-        onToast={onToast}
-        onClose={() => setKitSheet((s) => ({ ...s, open: false }))}
-        onSaved={(b) => {
-          // The save reply is proof the brand exists: hold it in the picker
-          // and keep it chosen, even when the refetch below lands on an
-          // instance whose list cache predates it.
-          const row = brandSummaryOf(b);
-          brandSightings.current = noteBrand(brandSightings.current, row, Date.now());
-          setBrands((list) => placeBrand(list, row));
-          setBrandNames((n) => ({ ...n, [row.brand_id]: row.name }));
-          setBrandId(row.brand_id);
-          setKitRev((r) => r + 1);
-        }}
-        onArchived={(archivedId) => {
-          brandSightings.current = forgetBrand(brandSightings.current, archivedId);
-          setBrands((list) => list.filter((b) => b.brand_id !== archivedId));
-          if (brandId === archivedId) setBrandId("");
-          setKitRev((r) => r + 1);
-        }}
-      />
+      {kitSheetEl}
       </>
     );
   }

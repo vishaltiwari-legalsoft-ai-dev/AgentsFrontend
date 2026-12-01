@@ -21,14 +21,15 @@ export interface AgentGuide {
 
 export const GUIDES: Record<string, AgentGuide> = {
   a1: {
-    when: "You need an on-brand visual — a social creative, a hero banner, an ad set, a brochure page — from a written brief.",
+    when: "You need an on-brand visual — a social creative, a hero banner, an ad set, a brochure or a flyer — from a written brief.",
     steps: [
       "Pick a ready job from its manual on Home — or press Ctrl K and brief it in plain words.",
       "Pick the brand, so it pulls the right kit — colours, fonts, logo, references.",
       "Approve the four stages one at a time — background, element, text, logo — regenerating any attempt you don't like.",
+      "For a brochure or a flyer, read the page plan, fix the words, then make it.",
       "Collect the finished PNG. If one detail is off, ask for a retouch instead of starting over.",
     ],
-    gets: "A finished PNG per placement. Completed creatives are archived with the brand.",
+    gets: "A finished PNG per placement, or a PDF for a brochure or flyer. Completed creatives are archived with the brand.",
     tip: "The more concrete the brief — audience, offer, occasion — the fewer regenerations you'll need.",
   },
   a2: {
@@ -91,7 +92,7 @@ export interface Faq {
 export const FAQS: Faq[] = [
   {
     q: "If I close the tab while something is running, does the run die?",
-    a: "No. Runs execute on the backend, not in your browser — close the tab, go to lunch, come back. The run will have carried on without you; Runs shows where it landed.",
+    a: "No. Runs execute on the backend, not in your browser — close the tab, go to lunch, come back. The run will have carried on without you; Runs shows where it landed. The exception for now is a brochure or flyer: keep its tab open until you have downloaded the PDF.",
   },
   {
     q: "The result is 90% right. Do I have to start over for the last 10%?",

@@ -1,11 +1,16 @@
 /** The jobs each specialist offers on Home, so starting one needs no typing.
  *
- *  These are affordances, not data: four ways into a specialist, written in the
- *  words someone would use for them. Two specialists genuinely start from a
+ *  These are affordances, not data: a few ways into a specialist, written in
+ *  the words someone would use for them. Two specialists genuinely start from a
  *  sentence, so their jobs seed the brief field. The other three start from a
  *  choice — which property, which of ten reports, which questions — that a
  *  preset cannot make, so theirs open the workspace at the section where that
  *  choice lives rather than pretending a click filed a run.
+ *
+ *  The Graphic Designer has both kinds. Its brief dialog files a social
+ *  creative, so a brochure or a flyer started there became a social run; those
+ *  two open their own setup screen instead, and nothing is filed until the
+ *  person asks for a plan.
  */
 
 export interface Job {
@@ -13,7 +18,8 @@ export interface Job {
   spec: string;
   /** For a1 and a9: the brief this job seeds. */
   brief?: string;
-  /** For a2, a6 and a10: where in the workspace this job actually begins. */
+  /** For a2, a6, a10 and a1's brochure and flyer: where in the workspace this
+   *  job actually begins. */
   section?: string;
 }
 
@@ -22,7 +28,8 @@ export const JOBS: Record<string, Job[]> = {
     { label: "Social creative", spec: "1:1 · PNG", brief: "A square social creative for the campaign running now." },
     { label: "Hero banner", spec: "3:2 · PNG", brief: "A hero banner for the top of the landing page." },
     { label: "Ad set", spec: "four sizes", brief: "The same creative built out to all four paid placements." },
-    { label: "Brochure page", spec: "PDF", brief: "A single service-overview page from the current copy." },
+    { label: "Brochure", spec: "PDF · several pages", section: "brochure" },
+    { label: "Flyer", spec: "PDF · one page", section: "flyer" },
   ],
   a2: [
     { label: "Crawl a site", spec: "full audit", section: "fixes" },

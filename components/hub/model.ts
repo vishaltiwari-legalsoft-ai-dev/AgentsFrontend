@@ -26,8 +26,8 @@ export interface HubAgent {
 export const AGENTS: HubAgent[] = [
   {
     id: "a1", mono: "GD", name: "Graphic Designer", role: "Brand & visual assets", live: true,
-    desc: "Produces on-brand graphics, social creatives, and ad variants from a written brief.",
-    makes: "A finished PNG, through four stages you approve one at a time.",
+    desc: "Produces on-brand social creatives, ad variants, brochures and flyers from a written brief.",
+    makes: "A finished PNG for a social creative, or a PDF for a brochure or flyer. You approve the work before it is made.",
   },
   {
     id: "a2", mono: "SE", name: "SEO Analyst", role: "Search & rankings", live: true,

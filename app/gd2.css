@@ -1205,7 +1205,7 @@
 
 /* ---- feature strip ---- */
 .gdx-features {
-  display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px;
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px;
   background: var(--gdx-strip); border: 1px solid var(--gdx-strip-border);
   border-radius: 16px; padding: 20px clamp(16px, 2.2vw, 26px);
   position: relative; z-index: 1;
@@ -1234,6 +1234,27 @@
 /* ── Step 5 · final tweak card ──────────────────────────────────────────────── */
 .gd2-tweakcard { display: flex; flex-direction: column; gap: 8px; margin: 14px 0 10px; padding: 12px; border: 1px solid var(--gd2-line); border-radius: 12px; }
 .gd2-tweakcard img { width: 100%; border-radius: 10px; display: block; }
+
+/* ── "What are you making?" (entry screen) ─────────────────────────────────────
+   Every creative type as a button on the page. The attach button's shape with
+   a solid border: these are choices, not a drop zone. The pressed one is said
+   by `aria-pressed` and drawn in the accent, never by colour alone — it is
+   also the only one whose form is on screen. */
+.gdx-types { display: flex; flex-wrap: wrap; gap: 8px; }
+.gd2 .gdx-typebtn {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 12px; border-radius: 10px;
+  border: 1.5px solid var(--gdx-field-border);
+  background: transparent; color: var(--gdx-ink); cursor: pointer;
+  font-size: 13px; font-weight: 600;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.gd2 .gdx-typebtn:hover { border-color: var(--gdx-accent); }
+.gd2 .gdx-typebtn:focus-visible { outline: none; border-color: var(--gdx-accent); box-shadow: 0 0 0 4px var(--gdx-ring); }
+.gd2 .gdx-typebtn[aria-pressed="true"] { border-color: var(--gdx-accent); background: var(--gdx-badge-bg); color: var(--gdx-accent); cursor: default; }
+.gdx-typenote { margin: 8px 0 0; font-size: 12.5px; font-weight: 500; line-height: 1.45; color: var(--gdx-muted); }
+.gd2 .gdx-typeretry { font-size: 12.5px; font-weight: 600; color: var(--gdx-ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.gd2 .gdx-typeretry:focus-visible { outline: none; border-radius: 4px; box-shadow: 0 0 0 4px var(--gdx-ring); }
 
 /* ── Prompt-image attach (entry screen) ─────────────────────────────────────── */
 .gdx-attach { margin-top: 10px; display: grid; gap: 8px; justify-items: start; }
