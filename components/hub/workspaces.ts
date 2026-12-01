@@ -109,6 +109,10 @@ export const WORKSPACES: WorkspaceDef[] = [
       { id: "studio", label: "Studio", icon: "layers" },
       { id: "tries", label: "Tries", icon: "tries" },
       { id: "kit", label: "Brand kit", icon: "kit" },
+      // The two that are not a social post. Each opens its own setup screen
+      // (`startTypeFromRoute`), so Ctrl K finds "brochure" and "flyer".
+      { id: "brochure", label: "Brochure", icon: "pages" },
+      { id: "flyer", label: "Flyer", icon: "draft" },
     ],
   },
   {

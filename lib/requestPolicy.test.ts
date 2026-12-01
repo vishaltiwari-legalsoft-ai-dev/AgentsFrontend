@@ -62,6 +62,24 @@ describe("deadlineFor", () => {
     expect(deadlineFor("/api/mr/report-templates/preview", "POST")).toBe(DEFAULT_TIMEOUT_MS);
   });
 
+  it("gives the brochure and flyer save and page-render calls the slow deadline", () => {
+    // Planning and making were already slow; the save checks every slot
+    // against the layout and the page render rebuilds the PDF.
+    expect(deadlineFor("/api/creative/runs/c1/plan", "POST")).toBe(SLOW_TIMEOUT_MS);
+    expect(deadlineFor("/api/creative/runs/c1/generate", "POST")).toBe(SLOW_TIMEOUT_MS);
+    expect(deadlineFor("/api/creative/runs/c1/plan/text", "POST")).toBe(SLOW_TIMEOUT_MS);
+    expect(deadlineFor("/api/creative/runs/c1/pages/3/render", "POST")).toBe(SLOW_TIMEOUT_MS);
+    // Answering the planner's questions plans again: the same model work.
+    expect(deadlineFor("/api/creative/runs/c1/answers", "POST")).toBe(SLOW_TIMEOUT_MS);
+    // ...while the status check, the approval and the brief stay on the
+    // default: a wedged poll must end long before a ten-minute deadline.
+    expect(deadlineFor("/api/creative/runs/c1")).toBe(DEFAULT_TIMEOUT_MS);
+    expect(deadlineFor("/api/creative/runs/c1/plan/approve", "POST")).toBe(DEFAULT_TIMEOUT_MS);
+    expect(deadlineFor("/api/creative/runs/c1/intent", "POST")).toBe(DEFAULT_TIMEOUT_MS);
+    expect(deadlineFor("/api/creative/runs", "POST")).toBe(DEFAULT_TIMEOUT_MS);
+    expect(deadlineFor("/api/creative/runs/c1/pages/3/preview")).toBe(DEFAULT_TIMEOUT_MS);
+  });
+
   it("separates the two methods that share the briefs path", () => {
     // POST builds a brief off live SERP data; GET just lists what is stored.
     expect(deadlineFor("/api/seo-geo/briefs/b1", "POST")).toBe(SLOW_TIMEOUT_MS);

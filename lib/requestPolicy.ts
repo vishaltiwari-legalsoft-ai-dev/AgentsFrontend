@@ -65,8 +65,11 @@ interface DeadlineRule {
 export const DEADLINE_RULES: readonly DeadlineRule[] = [
   // Graphic Designer: the 4-stage image pipeline (planning, generation, 4K).
   { pattern: /^\/api\/gd\/runs\/[^/]+\/(plan|generate|suggest|suggest-placement|text-preview|tweak|stage4)$/, ms: SLOW_TIMEOUT_MS },
-  // Creative rail: brochure / carousel / PPTX rendering.
-  { pattern: /^\/api\/creative\/runs\/[^/]+\/(plan|generate|autonomous)$/, ms: SLOW_TIMEOUT_MS },
+  // Creative rail: brochure / carousel / PPTX rendering. Saving a brochure or
+  // flyer plan (`plan/text`) checks every slot against the layout before it
+  // answers, answering the planner's questions (`answers`) plans again, and
+  // setting one page again (`pages/:n/render`) rebuilds the PDF.
+  { pattern: /^\/api\/creative\/runs\/[^/]+\/(plan|plan\/text|answers|generate|autonomous|pages\/[^/]+\/render)$/, ms: SLOW_TIMEOUT_MS },
   // Blog writer: deep research, drafting, visual prompts, site inventory.
   { pattern: /^\/api\/blog\/runs\/[^/]+\/(research\/step|draft|visuals|export)$/, ms: SLOW_TIMEOUT_MS },
   { pattern: /^\/api\/blog\/brands\/[^/]+\/(inventory|voice)$/, ms: SLOW_TIMEOUT_MS },
