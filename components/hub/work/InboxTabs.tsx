@@ -82,12 +82,16 @@ export function InboxTabsBand({ data, state, patch, reload }: {
   const read = readTabs(data);
   const max = read.tabs?.max ?? DEFAULT_MAX_TABS;
   const reserved = read.tabs?.reserved ?? DEFAULT_RESERVED;
+  /** Her list's version as now loaded; a form keeps the one it opened with. */
+  const version = read.tabs?.version ?? 0;
   const items = read.tabs?.items ?? [];
   const suggestions = read.profile?.suggestions ?? [];
 
   const [form, setForm] = useState<TabForm | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
-  const [failure, setFailure] = useState<{ text: string; conflict: boolean } | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  /** A write answered 404: work tabs are not on for this account (any more). */
+  const [off, setOff] = useState(false);
   /** `null` = hidden. Keyed by suggestion key; never written to storage. */
   const [examples, setExamples] = useState<Record<string, string | null> | null>(null);
   const [exLoading, setExLoading] = useState(false);
@@ -113,9 +117,9 @@ export function InboxTabsBand({ data, state, patch, reload }: {
   // re-reads the status, but never replaces a form she may be typing in. The
   // first frame draws the same form the effect then freezes.
   const kind = band?.kind ?? null;
-  const readyForm = !form && band?.kind === "ready" ? newTabForm(band.suggestions, max) : null;
+  const readyForm = !form && band?.kind === "ready" ? newTabForm(band.suggestions, max, version) : null;
   useEffect(() => {
-    if (kind === "ready") setForm((f) => f ?? newTabForm(suggestions, max));
+    if (kind === "ready") setForm((f) => f ?? newTabForm(suggestions, max, version));
     // Only on entering `ready`: a later poll must not rebuild it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind]);
@@ -141,6 +145,15 @@ export function InboxTabsBand({ data, state, patch, reload }: {
     setFocusTo(null);
   }, [focusTo]);
 
+  // A 409 reloads the status, which can swap the view under the error line
+  // (the form becomes the list) and drop focus to the page. Put it back on
+  // the line that says why, unless she has already moved on.
+  useEffect(() => {
+    if (!failure) return;
+    const now = document.activeElement;
+    if (!now || now === document.body) errLine.current?.focus();
+  }, [kind, failure]);
+
   const locked = busy !== null;
   // From the profile, not the band: Edit tabs can be opened from the list or
   // the reconnect question, and neither band carries it. No profile key (an
@@ -162,7 +175,7 @@ export function InboxTabsBand({ data, state, patch, reload }: {
 
   const addOwn = () => {
     if (locked) return;
-    const base: TabForm = cur ?? { mode: "new", rows: [], errors: {} };
+    const base: TabForm = cur ?? { mode: "new", version, rows: [], errors: {} };
     const { form: next, rid } = addOwnRow(base, max);
     if (!rid) return; // at the cap: the button is aria-disabled, its line says why
     setForm(next);
@@ -175,14 +188,14 @@ export function InboxTabsBand({ data, state, patch, reload }: {
   };
 
   const openEdit = (focusTabId: string | null = null) => {
-    const next = editTabForm(items, suggestions);
+    const next = editTabForm(items, suggestions, version);
     setForm(next);
     setFailure(null);
     const row = focusTabId ? next.rows.find((r) => r.id === focusTabId) : null;
     setFocusTo(row ? `${row.rid}:name` : firstCheck(next));
   };
   const seeSuggestions = () => {
-    const next = newTabForm(suggestions, max);
+    const next = newTabForm(suggestions, max, version);
     setForm(next);
     setFocusTo(firstCheck(next));
   };
@@ -191,6 +204,33 @@ export function InboxTabsBand({ data, state, patch, reload }: {
     setFailure(null);
     setExamples(null);
     setFocusTo(to);
+  };
+
+  /** The two answers every write shares. 409: her list moved somewhere else,
+   *  so say so in the server's words, reload, and start again from the list as
+   *  it now stands. 404: work tabs are not on for this account, so the band
+   *  stops drawing. `true` when handled. */
+  const refused = (e: unknown): boolean => {
+    const status = apiStatus(e);
+    if (status === 404) {
+      setOff(true);
+      setForm(null);
+      setExamples(null);
+      setFailure(null);
+      reload();
+      return true;
+    }
+    if (status === 409) {
+      const sent = apiBody(e).message;
+      const inner = e instanceof Error && e.message !== "Request failed" ? e.message.trim() : "";
+      setFailure(typeof sent === "string" && sent.trim() ? sent.trim() : inner || TABS_CONFLICT);
+      setForm(null);
+      setExamples(null);
+      setFocusTo("err");
+      reload();
+      return true;
+    }
+    return false;
   };
 
   const save = async () => {
@@ -212,7 +252,7 @@ export function InboxTabsBand({ data, state, patch, reload }: {
     setBusy("save");
     const { items: chosen, rids } = choicesOf(checked);
     try {
-      const res = await inboxTabsSave(chosen);
+      const res = await inboxTabsSave(checked.version, chosen);
       const tabs = res?.tabs;
       if (tabs) patch((s) => ({ ...s, tabs }));
       setForm(null);
@@ -221,20 +261,18 @@ export function InboxTabsBand({ data, state, patch, reload }: {
       setFocusTo("heading");
       reload();
     } catch (e: unknown) {
-      const status = apiStatus(e);
-      if (status === 422) {
+      if (refused(e)) return;
+      if (apiStatus(e) === 422) {
         const laid = serverTabErrors(apiBody(e), rids, checked, max);
         if (laid) {
           setForm(laid.form);
-          if (laid.band) setFailure({ text: laid.band, conflict: false });
+          if (laid.band) setFailure(laid.band);
           const f = firstError(laid.form);
           setFocusTo(f ? `${f.rid}:${f.field}` : "err");
           return;
         }
       }
-      setFailure(status === 409
-        ? { text: TABS_CONFLICT, conflict: true }
-        : { text: tabsNothingSaved(reasonOf(e)), conflict: false });
+      setFailure(tabsNothingSaved(reasonOf(e)));
       setFocusTo("err");
     } finally {
       setBusy(null);
@@ -258,7 +296,8 @@ export function InboxTabsBand({ data, state, patch, reload }: {
       if (tabs) patch((s) => ({ ...s, tabs: { ...(s.tabs ?? { items: [] }), ...tabs } }));
       closeForm("side");
     } catch (e: unknown) {
-      setFailure({ text: tabsNothingSaved(reasonOf(e)), conflict: false });
+      if (refused(e)) return;
+      setFailure(tabsNothingSaved(reasonOf(e)));
       setFocusTo("err");
     } finally {
       setBusy(null);
@@ -272,16 +311,15 @@ export function InboxTabsBand({ data, state, patch, reload }: {
     setFailure(null);
     setBusy(bringBack === null ? "keep" : `bring:${bringBack}`);
     try {
-      const res = await inboxTabsSave(keptChoices(items, bringBack));
+      const res = await inboxTabsSave(version, keptChoices(items, bringBack));
       const tabs = res?.tabs;
       if (tabs) patch((s) => ({ ...s, tabs }));
       toast(done, "ok");
       setFocusTo("heading");
       reload();
     } catch (e: unknown) {
-      setFailure(apiStatus(e) === 409
-        ? { text: TABS_CONFLICT, conflict: true }
-        : { text: tabsNothingSaved(reasonOf(e)), conflict: false });
+      if (refused(e)) return;
+      setFailure(tabsNothingSaved(reasonOf(e)));
       setFocusTo("err");
     } finally {
       setBusy(null);
@@ -302,6 +340,7 @@ export function InboxTabsBand({ data, state, patch, reload }: {
       if (cur?.mode === "new") closeForm("heading");
       reload();
     } catch (e: unknown) {
+      if (refused(e)) return;
       if (apiStatus(e) === 429 || apiCode(e) === "limit") setLimited(true);
       else setAskErr(`The agent was not asked — ${trimStop(reasonOf(e))}.`);
     } finally {
@@ -330,6 +369,10 @@ export function InboxTabsBand({ data, state, patch, reload }: {
       if (r.status === "fulfilled") {
         ok += 1;
         shown[keys[i]] = exampleLine(r.value?.subjects);
+      } else if (apiStatus(r.reason) === 404) {
+        // Not in her proposal (any more): no samples for that row, not a failure.
+        ok += 1;
+        shown[keys[i]] = null;
       }
     });
     setExamples(shown);
@@ -337,26 +380,12 @@ export function InboxTabsBand({ data, state, patch, reload }: {
     setExLoading(false);
   }, [examples, exLoading, cur]);
 
-  const conflictReload = () => {
-    setFailure(null);
-    setForm(null);
-    setExamples(null);
-    reload();
-  };
-
   /* -------------------------------------------------------------- render -- */
 
-  if (!band) return null;
+  if (!band || off) return null;
 
   const failLine = failure && (
-    <>
-      <p className="err" role="alert" tabIndex={-1} ref={errLine}>{failure.text}</p>
-      {failure.conflict && (
-        <button type="button" className="btn btn--quiet btn--sm tabs__again" onMouseDown={keepFocus} onClick={conflictReload}>
-          Show the current list
-        </button>
-      )}
-    </>
+    <p className="err" role="alert" tabIndex={-1} ref={errLine}>{failure}</p>
   );
   const askLines = (
     <>
@@ -372,7 +401,7 @@ export function InboxTabsBand({ data, state, patch, reload }: {
     const limit = atLimit(cur, max);
     const hasSuggestions = cur.rows.some((r) => r.origin === "suggestion");
     const exampleKeys = cur.rows.some((r) => r.origin === "suggestion" && r.key);
-    const working = read.profile?.state === "requested" || read.profile?.state === "reading";
+    const working = read.profile?.state === "requested";
     const fresh = read.profile?.state === "ready" ? freshForForm(cur, suggestions) : 0;
     const saving = busy === "save";
     const stale = !edit && hasSuggestions ? staleLine(read.profile) : null;

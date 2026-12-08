@@ -5603,19 +5603,20 @@ export interface InboxDisconnectResult extends InboxStatus {
 export const inboxDisconnect = () =>
   postJson<InboxDisconnectResult>("/api/inbox/disconnect", {});
 
-/* ---------- Inbox Triage work tabs (a12 v2, S5 contract 2026-12-08) ------- */
+/* ---------- Inbox Triage work tabs (a12 v2, S5 contract as shipped) ------- */
 
 /** Where the agent's own reading of the last 90 days stands.
  *
- *  - `off` — not on for this account: the band says nothing.
+ *  - `off` — not on for this account: no `tabs` key, every route 404s, and
+ *    the band says nothing.
  *  - `waiting` — the first read of the mail is still running.
- *  - `requested` / `reading` — suggestions are being worked out now.
+ *  - `requested` — suggestions are being worked out now (a run is due).
  *  - `ready` — `tabs` below are the suggestions.
  *  - `not_enough` — `reason_code` says whether there was too little mail or
  *    no groups distinct enough; the two are never said the same way.
  *  - `unavailable` — an honest failure; "Try again" asks once more. */
 export type InboxProfileState =
-  | "off" | "waiting" | "requested" | "reading" | "ready" | "not_enough" | "unavailable";
+  | "off" | "waiting" | "requested" | "ready" | "not_enough" | "unavailable";
 
 export type InboxProfileReason =
   | "few_conversations" | "no_clear_groups" | "model_paused" | "no_time" | "bad_answer" | "error";
@@ -5633,25 +5634,26 @@ export interface InboxProfileSuggestion {
 export interface InboxProfile {
   state: InboxProfileState;
   reason_code?: InboxProfileReason | null;
-  /** The server's own sentence for `reason_code: "error"`. Optional. */
+  /** The server's own sentence, only while `unavailable` (never mail text). */
   reason?: string | null;
-  /** `days` is days with mail; `span_days` (optional) how far back was read. */
+  /** `days` is days with mail; `span_days` how far back was read (null for a
+   *  record from before it). */
   seen?: { conversations: number; days: number; span_days?: number | null } | null;
   /** The "not enough" thresholds, never hard-coded on this side. */
   need?: { conversations: number; days: number } | null;
   at?: string | null;
+  /** Only while `ready`. */
   tabs?: InboxProfileSuggestion[] | null;
-  /** Asks left today. Optional; absent means the server did not say, and a
-   *  429 `limit` says it instead. */
+  /** "Suggest again" calls left today (UTC day); null while `off`. */
   suggest_left?: number | null;
 }
 
 /** A work tab's life. `being_made` until the agent's next read makes it in
- *  the sheet; `filling` while its conversations are sorted in; `ours` once it
- *  is kept up to date; `deleted` when she deleted it in Sheets; `claimed` when
- *  a tab of hers already had that title; `failed` when making it went wrong
- *  (the agent tries again at every read). `off` is the screen spec's state
- *  for a tab she turned off; tolerated if a backend sends it. */
+ *  the sheet; `filling` until its first fill; `ours` once it is kept up to
+ *  date; `off` when she left it out of her list (it stays in her sheet);
+ *  `deleted` when she deleted it in Sheets; `claimed` when a tab of hers
+ *  already had that title; `failed` when the agent could not make it (it
+ *  keeps trying). */
 export type InboxTabState =
   | "being_made" | "filling" | "ours" | "deleted" | "claimed" | "failed" | "off";
 
@@ -5663,44 +5665,51 @@ export interface InboxTab {
   state: InboxTabState;
   open?: number | null;
   your_move?: number | null;
-  /** Optional extras the screen spec names; each is read with a default.
-   *  `key` ties a tab to the suggestion it came from, `gid` is its sheet tab
-   *  id (the link is drawn only with one), `created_at` dates "taking longer
-   *  than usual". */
+  /** The suggestion it came from; null for her own. */
   key?: string | null;
+  /** Its sheet tab id, only while `filling` or `ours`. */
   gid?: number | null;
+  /** When it was first saved. */
   created_at?: string | null;
+  /** When its state last changed: dates "Taking longer than usual". */
+  state_at?: string | null;
 }
 
+/** Absent from the status payload unless work tabs are on for the caller. */
 export interface InboxTabs {
   items: InboxTab[];
   answered_at?: string | null;
   dismissed_at?: string | null;
-  /** Set by a reconnect: the question is asked again for this connection. */
+  /** Set by a reconnect when she has tabs: the question is asked again. */
   reconnected_at?: string | null;
   max_tabs?: number;
   reserved?: string[];
-  /** Optional extras from the screen spec: the two always-on tabs, and the
-   *  progress of sorting open conversations into new tabs. */
-  fixed?: { name: string; state: string }[] | null;
+  /** The fixed tabs that exist or will exist for her (may be [] or one). */
+  fixed?: string[] | null;
+  /** Her list's version: sent back on every PUT (0 before she has tabs). */
+  version?: number;
+  /** Not sent yet; read with a default for when it is. */
   routing?: { done: number; total: number } | null;
 }
 
-/** One tab she wants. `key` set = a suggestion she kept (possibly renamed);
- *  `key` null = a tab of her own. `id` names an existing tab, so a rename is
- *  not read as "turn that one off and make a new one". */
+/** One tab she wants ON. `id` = an existing tab (a rename keeps its sheet
+ *  tab; an off, deleted or failed one comes back). `key` = a suggestion she
+ *  kept. Neither = a new tab of her own. `about: null` keeps the stored
+ *  description; a string replaces it. */
 export interface InboxTabChoice {
+  id: string | null;
   key: string | null;
   name: string;
   about: string | null;
-  id?: string;
 }
 
-/** The full list she wants; anything she had and left out is turned off,
- *  never deleted from her sheet. 422 `{errors: [{index, field, code,
- *  message}]}` per item; nothing is made in the sheet by this call. */
-export const inboxTabsSave = (items: InboxTabChoice[]) =>
-  putJson<{ tabs: InboxTabs }>("/api/inbox/tabs", { items });
+/** The full list she wants, with `version` as the list was loaded. Anything
+ *  she had and left out turns off, never deleted from her sheet. 200
+ *  `{tabs}`; 422 `{errors: [{index, field, code, message}]}`; 409 `{code:
+ *  "stale"}` when her list moved since (reload and start again); 400 without
+ *  `version`. Nothing is made in the sheet by this call. */
+export const inboxTabsSave = (version: number, items: InboxTabChoice[]) =>
+  putJson<{ tabs: InboxTabs }>("/api/inbox/tabs", { version, items });
 
 /** "Suggest again" / "Try again". 202 with the new profile state; at most 3 a
  *  day, then 429 `{code: "limit"}`. */

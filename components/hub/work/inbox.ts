@@ -576,6 +576,9 @@ export interface TabItem {
   key: string | null;
   gid: number | null;
   createdAt: number | null;
+  /** When its state last changed: "Taking longer than usual" counts from it,
+   *  not from `createdAt` (a tab turned back on was created long ago). */
+  stateAt: number | null;
 }
 
 export interface ProfileRead {
@@ -598,8 +601,10 @@ export interface TabsListRead {
   reconnectedAt: number | null;
   max: number;
   reserved: readonly string[];
-  /** Names of the always-on tabs the server says are in the sheet. */
+  /** Names of the fixed tabs that exist or will exist for her. */
   fixedLive: string[];
+  /** Her list's version as loaded; sent back on every PUT (0 before tabs). */
+  version: number;
   routing: { done: number; total: number } | null;
 }
 
@@ -609,12 +614,13 @@ export interface TabsRead {
 }
 
 const PROFILE_STATES: readonly InboxProfileState[] =
-  ["off", "waiting", "requested", "reading", "ready", "not_enough", "unavailable"];
+  ["off", "waiting", "requested", "ready", "not_enough", "unavailable"];
 const PROFILE_REASONS: readonly InboxProfileReason[] =
   ["few_conversations", "no_clear_groups", "model_paused", "no_time", "bad_answer", "error"];
 const TAB_STATES: readonly InboxTabState[] =
   ["being_made", "filling", "ours", "deleted", "claimed", "failed", "off"];
-/** A fixed tab counts as in the sheet in any of these. */
+/** The contract sends fixed tabs as plain names. An object form (`{name,
+ *  state}`, the screen spec's draft) counts only in one of these states. */
 const FIXED_LIVE = new Set(["live", "ours", "filling"]);
 
 const obj = (v: unknown): Record<string, unknown> | null =>
@@ -653,6 +659,7 @@ function readItem(v: unknown): TabItem | null {
     key: strOf(o.key) || null,
     gid: num(o.gid),
     createdAt: stamp(o.created_at),
+    stateAt: stamp(o.state_at),
   };
 }
 
@@ -692,10 +699,13 @@ function readTabList(t: Record<string, unknown>): TabsListRead {
     max: max !== null && max >= 1 ? Math.floor(max) : DEFAULT_MAX_TABS,
     reserved: reserved.length ? reserved : DEFAULT_RESERVED,
     fixedLive: fixed
-      .map(obj)
-      .filter((f): f is Record<string, unknown> => f !== null && FIXED_LIVE.has(strOf(f.state)))
-      .map((f) => strOf(f.name).trim())
+      .map((f) => {
+        if (typeof f === "string") return f.trim();
+        const o = obj(f);
+        return o && FIXED_LIVE.has(strOf(o.state)) ? strOf(o.name).trim() : "";
+      })
       .filter(Boolean),
+    version: Math.max(0, Math.floor(num(t.version) ?? 0)),
     routing: done !== null && total !== null ? { done, total } : null,
   };
 }
@@ -791,7 +801,7 @@ export function tabLine(t: TabItem, sheetUrl: string | null, now = new Date()): 
   const link = sheetUrl && t.gid !== null ? sheetTabHref(sheetUrl, t.gid) : null;
   switch (t.state) {
     case "being_made": {
-      const slow = t.createdAt !== null && now.getTime() - t.createdAt > SLOW_TAB_MINUTES * 60_000;
+      const slow = t.stateAt !== null && now.getTime() - t.stateAt > SLOW_TAB_MINUTES * 60_000;
       return { ...base, tag: "Being made", note: slow ? TAKING_LONGER : null };
     }
     // The contract's `failed`: the spec has one honest sentence for a tab that
@@ -930,7 +940,9 @@ function listStory(items: TabItem[], routing: TabsListRead["routing"]): string {
 export function tabsBand(s: InboxStatus, state: InboxState, now = new Date()): WorkTabsBand | null {
   if (TABS_HIDDEN_IN.includes(state)) return null;
   const { profile, tabs } = readTabs(s);
-  if (!profile && !tabs) return null;
+  // No `tabs` key: work tabs are not on for this account (or the backend is
+  // older than them). Either way there is nothing to say.
+  if (!tabs) return null;
   if (profile?.state === "off") return null;
 
   const items = tabs?.items ?? [];
@@ -963,7 +975,7 @@ export function tabsBand(s: InboxStatus, state: InboxState, now = new Date()): W
       story: listStory(items, tabs?.routing ?? null),
       rows: items.map((t) => tabLine(t, s.sheet.url, now)),
       fixed: alwaysOnLine(fixed, true),
-      working: profile?.state === "requested" || profile?.state === "reading",
+      working: profile?.state === "requested",
       fresh: newer ? unmatched(suggestions, items).length : 0,
       canSuggest,
     };
@@ -999,7 +1011,6 @@ export function tabsBand(s: InboxStatus, state: InboxState, now = new Date()): W
       };
     }
     case "requested":
-    case "reading":
       return { kind: "working", story: TABS_WORKING_STORY, body: TABS_WORKING_BODY };
     case "ready":
       if (!suggestions.length) return noGroups();
@@ -1137,6 +1148,9 @@ export interface TabRowErrors {
 export interface TabForm {
   /** `new`: "Make these tabs" / "Not now". `edit`: "Save changes" / "Cancel". */
   mode: "new" | "edit";
+  /** `tabs.version` when the form opened. Sent back on save, so a list that
+   *  moved meanwhile is refused (409) rather than overwritten. */
+  version: number;
   rows: TabRow[];
   errors: Record<string, TabRowErrors>;
 }
@@ -1149,7 +1163,7 @@ const suggestionRow = (s: Suggestion, rid: string, on: boolean): TabRow => ({
 /** The question's form: every suggestion ticked, except that when the agent
  *  proposes more than `max`, only the `max` largest by conversation count
  *  start ticked. */
-export function newTabForm(suggestions: Suggestion[], max: number): TabForm {
+export function newTabForm(suggestions: Suggestion[], max: number, version = 0): TabForm {
   const ticked = new Set(
     suggestions
       .map((s, i) => ({ i, c: s.conversations }))
@@ -1157,12 +1171,12 @@ export function newTabForm(suggestions: Suggestion[], max: number): TabForm {
       .slice(0, max)
       .map((x) => x.i),
   );
-  return { mode: "new", rows: suggestions.map((s, i) => suggestionRow(s, `s${i}`, ticked.has(i))), errors: {} };
+  return { mode: "new", version, rows: suggestions.map((s, i) => suggestionRow(s, `s${i}`, ticked.has(i))), errors: {} };
 }
 
 /** "Edit tabs": every tab a row, ticked while the agent keeps it, then the
  *  suggestions not yet made into tabs, unticked. */
-export function editTabForm(items: TabItem[], suggestions: Suggestion[]): TabForm {
+export function editTabForm(items: TabItem[], suggestions: Suggestion[], version = 0): TabForm {
   const rows: TabRow[] = items.map((t, i) => {
     const line = tabLine(t, null);
     const on = isKept(t);
@@ -1172,7 +1186,7 @@ export function editTabForm(items: TabItem[], suggestions: Suggestion[]): TabFor
     };
   });
   const extra = unmatched(suggestions, items).map((s, j) => suggestionRow(s, `s${j}`, false));
-  return { mode: "edit", rows: [...rows, ...extra], errors: {} };
+  return { mode: "edit", version, rows: [...rows, ...extra], errors: {} };
 }
 
 const nextRid = (form: TabForm, prefix: string): string => {
@@ -1352,17 +1366,23 @@ export function rowSide(row: TabRow): string | null {
   return row.side;
 }
 
-/** The PUT body: the ticked rows, cleaned, in screen order, and which row
- *  each index came from (a 422's `index` points into this list). */
+/** The PUT rows: the ticked rows, cleaned, in screen order, and which row
+ *  each index came from (a 422's `index` points into this list).
+ *
+ *  An existing tab is named by its `id` alone; a kept suggestion by its
+ *  `key`; a tab of her own by neither. `about` is sent only for her own tab,
+ *  where she typed it: `null` keeps the stored description, and a
+ *  suggestion's model-written one could not be fixed by her if the server
+ *  refused it. */
 export function choicesOf(form: TabForm): { items: InboxTabChoice[]; rids: string[] } {
   const ticked = form.rows.filter((r) => r.on);
   return {
-    items: ticked.map((r) => {
-      const about = cleanTabText(r.about);
-      const choice: InboxTabChoice = { key: r.key, name: cleanTabText(r.name), about: about || null };
-      if (r.id) choice.id = r.id;
-      return choice;
-    }),
+    items: ticked.map((r) => ({
+      id: r.origin === "tab" ? r.id : null,
+      key: r.origin === "suggestion" ? r.key : null,
+      name: cleanTabText(r.name),
+      about: r.origin === "own" ? cleanTabText(r.about) || null : null,
+    })),
     rids: ticked.map((r) => r.rid),
   };
 }
@@ -1372,7 +1392,7 @@ export function choicesOf(form: TabForm): { items: InboxTabChoice[]; rids: strin
 export function keptChoices(items: TabItem[], bringBack: string | null = null): InboxTabChoice[] {
   return items
     .filter((t) => isKept(t) || t.id === bringBack)
-    .map((t) => ({ id: t.id, key: t.key, name: t.name, about: t.about || null }));
+    .map((t) => ({ id: t.id, key: null, name: t.name, about: null }));
 }
 
 const SERVER_CODES: Record<string, TabErrorCode> = {
@@ -1405,7 +1425,9 @@ export function serverTabErrors(
     const rid = index !== null ? rids[index] : undefined;
     const row = rid ? form.rows.find((r) => r.rid === rid) : undefined;
     const field: "name" | "about" = e.field === "about" ? "about" : "name";
-    const code = SERVER_CODES[strOf(e.code)];
+    const named = SERVER_CODES[strOf(e.code)];
+    // The server words an over-long description as `too_long` on `about`.
+    const code = field === "about" && named === "too_long" ? "about_too_long" : named;
     const sent = strOf(e.message).trim();
     const text = sent
       || (code ? tabErrorText(code, { name: row ? cleanTabText(row.name) : "", n: charCount(cleanTabText(row?.[field] ?? "")), max }) : "")
