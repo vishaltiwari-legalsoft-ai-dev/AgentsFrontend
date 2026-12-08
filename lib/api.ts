@@ -5542,6 +5542,11 @@ export interface InboxStatus {
   sheet_breaker?: InboxSheetBreaker | null;
   model_breaker?: InboxModelBreaker | null;
   deferred?: InboxDeferred | null;
+  /** The work-tabs question (a12 v2, S5). Both optional and read with a
+   *  default everywhere: a backend from before them sends neither key, and
+   *  then the Work tabs band is not drawn at all. */
+  profile?: InboxProfile | null;
+  tabs?: InboxTabs | null;
   /** The first pass over the last 90 days. `total` is null until it is known;
    *  `state` is null for an account that has never connected Gmail (the
    *  backend has no backfill document to read a state from yet). */
@@ -5597,3 +5602,117 @@ export interface InboxDisconnectResult extends InboxStatus {
  *  its reference. */
 export const inboxDisconnect = () =>
   postJson<InboxDisconnectResult>("/api/inbox/disconnect", {});
+
+/* ---------- Inbox Triage work tabs (a12 v2, S5 contract 2026-12-08) ------- */
+
+/** Where the agent's own reading of the last 90 days stands.
+ *
+ *  - `off` — not on for this account: the band says nothing.
+ *  - `waiting` — the first read of the mail is still running.
+ *  - `requested` / `reading` — suggestions are being worked out now.
+ *  - `ready` — `tabs` below are the suggestions.
+ *  - `not_enough` — `reason_code` says whether there was too little mail or
+ *    no groups distinct enough; the two are never said the same way.
+ *  - `unavailable` — an honest failure; "Try again" asks once more. */
+export type InboxProfileState =
+  | "off" | "waiting" | "requested" | "reading" | "ready" | "not_enough" | "unavailable";
+
+export type InboxProfileReason =
+  | "few_conversations" | "no_clear_groups" | "model_paused" | "no_time" | "bad_answer" | "error";
+
+/** One kind of work the agent proposes as a tab. Its sample subjects are not
+ *  here: they are other people's words and come only from
+ *  `inboxTabsExamples`, on request. */
+export interface InboxProfileSuggestion {
+  key: string;
+  name: string;
+  about: string;
+  conversations: number;
+}
+
+export interface InboxProfile {
+  state: InboxProfileState;
+  reason_code?: InboxProfileReason | null;
+  /** The server's own sentence for `reason_code: "error"`. Optional. */
+  reason?: string | null;
+  /** `days` is days with mail; `span_days` (optional) how far back was read. */
+  seen?: { conversations: number; days: number; span_days?: number | null } | null;
+  /** The "not enough" thresholds, never hard-coded on this side. */
+  need?: { conversations: number; days: number } | null;
+  at?: string | null;
+  tabs?: InboxProfileSuggestion[] | null;
+  /** Asks left today. Optional; absent means the server did not say, and a
+   *  429 `limit` says it instead. */
+  suggest_left?: number | null;
+}
+
+/** A work tab's life. `being_made` until the agent's next read makes it in
+ *  the sheet; `filling` while its conversations are sorted in; `ours` once it
+ *  is kept up to date; `deleted` when she deleted it in Sheets; `claimed` when
+ *  a tab of hers already had that title; `failed` when making it went wrong
+ *  (the agent tries again at every read). `off` is the screen spec's state
+ *  for a tab she turned off; tolerated if a backend sends it. */
+export type InboxTabState =
+  | "being_made" | "filling" | "ours" | "deleted" | "claimed" | "failed" | "off";
+
+export interface InboxTab {
+  id: string;
+  name: string;
+  about?: string | null;
+  source?: "suggested" | "own";
+  state: InboxTabState;
+  open?: number | null;
+  your_move?: number | null;
+  /** Optional extras the screen spec names; each is read with a default.
+   *  `key` ties a tab to the suggestion it came from, `gid` is its sheet tab
+   *  id (the link is drawn only with one), `created_at` dates "taking longer
+   *  than usual". */
+  key?: string | null;
+  gid?: number | null;
+  created_at?: string | null;
+}
+
+export interface InboxTabs {
+  items: InboxTab[];
+  answered_at?: string | null;
+  dismissed_at?: string | null;
+  /** Set by a reconnect: the question is asked again for this connection. */
+  reconnected_at?: string | null;
+  max_tabs?: number;
+  reserved?: string[];
+  /** Optional extras from the screen spec: the two always-on tabs, and the
+   *  progress of sorting open conversations into new tabs. */
+  fixed?: { name: string; state: string }[] | null;
+  routing?: { done: number; total: number } | null;
+}
+
+/** One tab she wants. `key` set = a suggestion she kept (possibly renamed);
+ *  `key` null = a tab of her own. `id` names an existing tab, so a rename is
+ *  not read as "turn that one off and make a new one". */
+export interface InboxTabChoice {
+  key: string | null;
+  name: string;
+  about: string | null;
+  id?: string;
+}
+
+/** The full list she wants; anything she had and left out is turned off,
+ *  never deleted from her sheet. 422 `{errors: [{index, field, code,
+ *  message}]}` per item; nothing is made in the sheet by this call. */
+export const inboxTabsSave = (items: InboxTabChoice[]) =>
+  putJson<{ tabs: InboxTabs }>("/api/inbox/tabs", { items });
+
+/** "Suggest again" / "Try again". 202 with the new profile state; at most 3 a
+ *  day, then 429 `{code: "limit"}`. */
+export const inboxTabsSuggest = () =>
+  postJson<{ profile?: Partial<InboxProfile> | null }>("/api/inbox/tabs/suggest", {});
+
+/** "Not now", stored on the server so the sheet's pointer can go away. */
+export const inboxTabsDismiss = () =>
+  postJson<{ tabs: InboxTabs }>("/api/inbox/tabs/dismiss", {});
+
+/** At most three subject lines for one suggestion, cut by the server. Asked
+ *  for only when "Show examples" is pressed, and kept only in memory. */
+export const inboxTabsExamples = (key: string, req?: RequestOptions) =>
+  getJson<{ key: string; subjects: string[] }>(
+    `/api/inbox/tabs/examples?key=${encodeURIComponent(key)}`, req);

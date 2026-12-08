@@ -25,6 +25,7 @@ import { useHeadline, useHub, useWorkNav, type WorkSection } from "../context";
 import { clock } from "../format";
 import { Blank, Oops, PageHead, RuleHead, Wait } from "../ui";
 import { workspaceBySlug } from "../workspaces";
+import { InboxTabsBand } from "./InboxTabs";
 import {
   GOOGLE_PERMISSIONS_URL, INBOX_POLL_MS, NO_RETURN, disconnectNotice, facts, hasRead, headline,
   inboxNotice, isConnected, isSheetOk, readReturn, recheckHelps, sheetCheckSentence,
@@ -94,6 +95,10 @@ export function InboxWorkspace() {
   const reload = useCallback(() => setBeat((b) => b + 1), []);
   /** Every write answers with the same status object as the read. */
   const apply = useCallback((next: InboxStatus) => setStatus(loadReady(next)), []);
+  /** The work-tabs writes answer with only their part (`tabs` or `profile`),
+   *  so it is laid onto whatever status is current when the answer lands. */
+  const patch = useCallback((f: (s: InboxStatus) => InboxStatus) =>
+    setStatus((prev) => (prev.data ? loadReady(f(prev.data)) : prev)), []);
 
   const data = status.data;
 
@@ -300,6 +305,11 @@ export function InboxWorkspace() {
           </div>
         )}
       />
+
+      {/* Work tabs: one position in every state, directly under the head. It
+          draws nothing for an older backend or while the headline names a
+          more basic fix. */}
+      <InboxTabsBand data={data} state={state} patch={patch} reload={reload} />
 
       <section className="band">
         <RuleHead

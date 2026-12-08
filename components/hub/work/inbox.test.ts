@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
-import type { InboxStatus } from "@/lib/api";
+import type { InboxProfile, InboxStatus, InboxTab, InboxTabs } from "@/lib/api";
 import {
-  DEFERRED_TEXT, FILTERED_TEXT, MODEL_PAUSED_TEXT,
-  clockDay, disconnectNotice, facts, hasRead, headline, inboxNotice, minutesToGo, orderingNotice,
-  readReturn, recheckHelps, sheetCheckSentence, sheetCheckShort, stateOf, stripReturn, trimStop,
+  DEFAULT_RESERVED, DEFERRED_TEXT, FILTERED_TEXT, MODEL_PAUSED_TEXT, TABS_READY_REST, TABS_READY_SECOND,
+  TABS_WORKING_BODY, TABS_WORKING_STORY,
+  addOwnRow, alwaysOnLine, appendSuggestions, checkForm, checkRow, choicesOf, cleanTabText, clockDay, countLine,
+  describeRow, disconnectNotice, editTabForm, exampleLine, facts, firstError, freshForForm, hasRead, headline,
+  inboxNotice, isDirty, keptChoices, listNames, minutesToGo, nameProblem, newTabForm, orderingNotice, readReturn,
+  readTabs, recheckHelps, removeRow, renameRow, rowNote, rowSide, serverTabErrors, sheetCheckSentence,
+  sheetCheckShort, stateOf, stripReturn, tabCounts, tabErrorText, tabLine, tabsBand, tabsNothingSaved, tickLabel,
+  tickRow, trimStop,
+  type Suggestion, type TabForm, type TabItem, type WorkTabsBand,
 } from "./inbox";
 
 /* Every sentence on the workspace follows from the status payload, so these
@@ -935,5 +941,598 @@ describe("OAuth error round trip", () => {
     const back = readReturn(`#/w/inbox?error=${encodeURIComponent(detail)}`);
     expect(back).toEqual({ connected: false, error: detail });
     expect(`Gmail was not connected — ${trimStop(back.error ?? "")}.`).toBe(`Gmail was not connected — ${detail}`);
+  });
+});
+
+/* ============================================================ work tabs == */
+
+/* The Work tabs band (a12 v2, S5). These pin which state a payload lands in,
+ * every sentence the band says there (word for word from the UX spec), the
+ * name rules, and the form's arithmetic. The payload's two new keys are read
+ * with defaults throughout: an older backend sends neither. */
+
+const SUGGESTIONS: InboxProfile["tabs"] = [
+  { key: "k1", name: "Hiring", about: "Candidates, interviews and offers", conversations: 42 },
+  { key: "k2", name: "Client billing", about: "Invoices and payment follow-ups", conversations: 31 },
+  { key: "k3", name: "Vendor contracts", about: "Renewals and terms with suppliers", conversations: 18 },
+];
+
+const profile = (over: Partial<InboxProfile> = {}): InboxProfile => ({
+  state: "ready",
+  reason_code: null,
+  seen: { conversations: 1834, days: 88, span_days: 90 },
+  need: { conversations: 60, days: 14 },
+  at: before(30),
+  tabs: SUGGESTIONS,
+  ...over,
+});
+
+const tab = (over: Partial<InboxTab> = {}): InboxTab => ({
+  id: "t1", name: "Hiring", about: "Candidates, interviews and offers", source: "suggested",
+  state: "ours", open: 12, your_move: 5, ...over,
+});
+
+const tabsOf = (over: Partial<InboxTabs> = {}): InboxTabs => ({
+  items: [], answered_at: null, dismissed_at: null, reconnected_at: null, max_tabs: 7,
+  reserved: [...DEFAULT_RESERVED], ...over,
+});
+
+const band = (s: InboxStatus): WorkTabsBand | null => tabsBand(s, stateOf(s), NOW);
+const kindOf = (s: InboxStatus) => band(s)?.kind ?? null;
+/** Narrow to one kind or fail the test. */
+function as<K extends WorkTabsBand["kind"]>(b: WorkTabsBand | null, kind: K): Extract<WorkTabsBand, { kind: K }> {
+  expect(b?.kind).toBe(kind);
+  return b as Extract<WorkTabsBand, { kind: K }>;
+}
+
+const sug = (key: string, name: string, conversations: number): Suggestion => ({ key, name, about: "", conversations });
+const item = (over: Partial<TabItem> = {}): TabItem => ({
+  id: "t1", name: "Hiring", about: "", state: "ours", open: 3, yourMove: 1, key: null, gid: null, createdAt: null, ...over,
+});
+
+describe("work tabs: reading the payload with defaults", () => {
+  it("is null for both keys from a backend that sends neither", () => {
+    expect(readTabs(mk())).toEqual({ profile: null, tabs: null });
+  });
+
+  it("gives every missing or malformed field its default", () => {
+    const s = mk({
+      profile: { state: "ready", tabs: [{ key: "", name: "x" }, { key: "k", name: "  Ok  " }, null] } as unknown as InboxProfile,
+      tabs: { items: [{ id: "a", name: "A", state: "weird" }, { id: "", name: "B", state: "ours" }], max_tabs: 0, reserved: [] } as unknown as InboxTabs,
+    });
+    const r = readTabs(s);
+    expect(r.profile?.suggestions).toEqual([{ key: "k", name: "Ok", about: "", conversations: 0 }]);
+    expect(r.profile?.seen).toBeNull();
+    expect(r.profile?.need).toBeNull();
+    expect(r.profile?.suggestLeft).toBeNull();
+    expect(r.tabs?.items.map((t) => [t.id, t.state])).toEqual([["a", null]]);
+    expect(r.tabs?.max).toBe(7);
+    expect(r.tabs?.reserved).toEqual(DEFAULT_RESERVED);
+    expect(r.tabs?.fixedLive).toEqual([]);
+    expect(r.tabs?.routing).toBeNull();
+  });
+
+  it("reads the always-on tabs that are live, and only those", () => {
+    const r = readTabs(mk({
+      tabs: { ...tabsOf(), fixed: [{ name: "Act within 3 days", state: "live" }, { name: "Long-term", state: "pending" }] },
+    }));
+    expect(r.tabs?.fixedLive).toEqual(["Act within 3 days"]);
+  });
+});
+
+describe("work tabs: when the band is drawn at all", () => {
+  it("draws nothing for an older backend: neither profile nor tabs", () => {
+    expect(band(mk())).toBeNull();
+  });
+
+  it("draws nothing while the headline names a more basic fix", () => {
+    const p = { profile: profile(), tabs: tabsOf() };
+    const off = { connected: false, address: null, connected_at: null };
+    expect(band(mk({ ...p, enabled: false }))).toBeNull();
+    expect(band(mk({ ...p, gmail: off }))).toBeNull();
+    expect(tabsBand(mk({ ...p, gmail: off }), "disconnected", NOW)).toBeNull();
+    expect(band(mk({ ...p, sheet: { id: null, url: null, title: null, check: null, checked_at: null } }))).toBeNull();
+    expect(band(mk({ ...p, sheet: { ...mk().sheet, check: "not_shared" } }))).toBeNull();
+  });
+
+  it("draws nothing when the feature is off for this account, tabs or not", () => {
+    expect(band(mk({ profile: profile({ state: "off" }), tabs: tabsOf({ items: [tab()] }) }))).toBeNull();
+  });
+
+  it("is drawn while the pipe is running, backfilling, waiting, paused or failing", () => {
+    const p = { profile: profile() };
+    expect(kindOf(mk(p))).toBe("ready");
+    expect(kindOf(mk({ ...p, backfill: { state: "running", done: 10, total: 100 } }))).toBe("ready");
+    expect(kindOf(mk({ ...p, last_poll: { at: null, ok: null, messages_read: null, error: null } }))).toBe("ready");
+    expect(kindOf(mk({ ...p, last_poll: { at: before(3), ok: false, messages_read: null, error: "x" } }))).toBe("ready");
+  });
+});
+
+describe("work tabs: 5.1 reading the mailbox", () => {
+  it("(a) says how far the first read is, from the backfill's own numbers", () => {
+    const b = as(band(mk({ profile: profile({ state: "waiting" }), backfill: { state: "running", done: 1200, total: 4800 } })), "reading");
+    expect(b.story).toBe("Suggestions come after the first read of your mail.");
+    expect(b.body).toBe("1,200 of 4,800 messages read. When that finishes, the agent works out your kinds of work and shows them here.");
+    expect(b.fixed).toBeNull();
+  });
+
+  it("(a) without a total says how many so far", () => {
+    const b = as(band(mk({ profile: profile({ state: "waiting" }), backfill: { state: "running", done: 400, total: null } })), "reading");
+    expect(b.body).toBe("400 messages read so far. When that finishes, the agent works out your kinds of work and shows them here.");
+  });
+
+  it("(a) names the always-on tabs only once the server says they are in the sheet", () => {
+    const fixed = [{ name: "Act within 3 days", state: "live" }, { name: "Long-term", state: "live" }];
+    const b = as(band(mk({ profile: profile({ state: "waiting" }), tabs: tabsOf({ fixed }) })), "reading");
+    expect(b.fixed).toBe("Always on: Act within 3 days and Long-term. These are already in your sheet.");
+  });
+
+  it("(b) is the same calm sentence for requested and reading, with no number", () => {
+    for (const state of ["requested", "reading"] as const) {
+      const b = as(band(mk({ profile: profile({ state }) })), "working");
+      expect(b.story).toBe(TABS_WORKING_STORY);
+      expect(b.body).toBe(TABS_WORKING_BODY);
+      expect(b.body).not.toMatch(/%/);
+    }
+  });
+});
+
+describe("work tabs: 5.2 suggestions ready", () => {
+  it("says what was read, then the question's own lines", () => {
+    const b = as(band(mk({ profile: profile() })), "ready");
+    expect(b.story).toBe("The agent read your last 90 days of mail: 1,834 conversations. Most of your work falls into these kinds.");
+    expect(b.second).toBe(TABS_READY_SECOND);
+    expect(b.rest).toBe(TABS_READY_REST);
+    expect(b.stale).toBeNull();
+    expect(b.suggestions.map((x) => x.name)).toEqual(["Hiring", "Client billing", "Vendor contracts"]);
+    expect(b.canSuggest).toBe(true);
+  });
+
+  it("without span_days, says it read from the recent mail", () => {
+    const b = as(band(mk({ profile: profile({ seen: { conversations: 240, days: 30 } }) })), "ready");
+    expect(b.story).toBe("The agent read 240 conversations from your recent mail. Most of your work falls into these kinds.");
+  });
+
+  it("dates suggestions older than 30 days", () => {
+    const b = as(band(mk({ profile: profile({ at: "2026-08-10T09:00:00Z" }) })), "ready");
+    expect(b.stale).toBe("Suggested on 10 August.");
+    const fresh = as(band(mk({ profile: profile({ at: "2026-08-25T09:00:00Z" }) })), "ready");
+    expect(fresh.stale).toBeNull();
+  });
+
+  it("says the always-on line in the singular for one live fixed tab, and omits it for none", () => {
+    expect(alwaysOnLine(["Act within 3 days"])).toBe("Always on: Act within 3 days. It is already in your sheet.");
+    expect(alwaysOnLine([])).toBeNull();
+    expect(alwaysOnLine(["Act within 3 days", "Long-term"], true)).toBe("Always on: Act within 3 days and Long-term.");
+  });
+
+  it("a ready profile with no suggestions is said as no clear kinds, never as an empty list", () => {
+    expect(kindOf(mk({ profile: profile({ tabs: [] }) }))).toBe("no_groups");
+  });
+});
+
+describe("work tabs: 5.11 / 5.12 not enough, told apart", () => {
+  it("few conversations: the numbers seen and the payload's own thresholds", () => {
+    const b = as(band(mk({
+      profile: profile({ state: "not_enough", reason_code: "few_conversations", seen: { conversations: 23, days: 6 }, need: { conversations: 80, days: 20 } }),
+    })), "few");
+    expect(b.story).toBe("Not enough mail yet to tell your kinds of work apart.");
+    expect(b.body).toBe("So far the agent has seen 23 conversations over 6 days. It suggests tabs once it has seen about 80 conversations over at least 20 days, and it does that on its own.");
+    expect(b.note).toBe("Newsletters and automated alerts are not counted.");
+    expect(b.add).toBe("You can add a tab of your own now.");
+  });
+
+  it("few conversations: singulars", () => {
+    const b = as(band(mk({
+      profile: profile({ state: "not_enough", reason_code: "few_conversations", seen: { conversations: 1, days: 1 } }),
+    })), "few");
+    expect(b.body).toMatch(/^So far the agent has seen 1 conversation over 1 day\. /);
+  });
+
+  it("no clear groups: never 'not enough mail', for 1,834 conversations", () => {
+    const b = as(band(mk({ profile: profile({ state: "not_enough", reason_code: "no_clear_groups" }) })), "no_groups");
+    expect(b.story).toBe("No clear kinds of work to suggest.");
+    expect(b.body).toBe("The agent read 1,834 conversations from your last 90 days and did not find groups distinct enough to make into tabs. It does not guess.");
+    expect(b.add).toBe("You can add tabs of your own, or ask again once more mail has come in.");
+    expect(`${b.story} ${b.body}`).not.toMatch(/not enough/i);
+  });
+
+  it("with no reason code, the numbers decide which it is", () => {
+    expect(kindOf(mk({ profile: profile({ state: "not_enough" }) }))).toBe("no_groups");
+    expect(kindOf(mk({ profile: profile({ state: "not_enough", seen: { conversations: 20, days: 4 } }) }))).toBe("few");
+  });
+});
+
+describe("work tabs: 5.13 could not suggest", () => {
+  const un = (over: Partial<InboxProfile>, s: Partial<InboxStatus> = {}) =>
+    as(band(mk({ profile: profile({ state: "unavailable", ...over }), ...s })), "unavailable");
+  const TAIL = " Nothing else is affected: your mail is still read and your sheet is still updated.";
+
+  it("gives each reason its sentence", () => {
+    expect(un({ reason_code: "no_time" }).body).toBe(`It ran out of time on this read.${TAIL}`);
+    expect(un({ reason_code: "bad_answer" }).body).toBe(`The answer it got back did not pass its own checks, so nothing is shown.${TAIL}`);
+    // The server's sentence, trimmed, with exactly one full stop.
+    expect(un({ reason_code: "error", reason: "  Sheets refused the call. " }).body).toBe(`Sheets refused the call.${TAIL}`);
+    expect(un({ reason_code: "error", reason: "Sheets refused the call" }).body).toBe(`Sheets refused the call.${TAIL}`);
+    expect(un({ reason_code: "error", reason: "" }).body).toBe(`No reason was recorded.${TAIL}`);
+    expect(un({ reason_code: null }).body).toBe(`No reason was recorded.${TAIL}`);
+    expect(un({}).story).toBe("The agent could not suggest tabs this time.");
+  });
+
+  it("for a paused AI service drops 'your mail is still read', which would be false", () => {
+    const want = "The AI service isn't accepting requests right now. The agent asks again on its own when it is back.";
+    expect(un({ reason_code: "model_paused" }).body).toBe(want);
+    // And whenever the global breaker holds the inbox, whatever the code says.
+    const paused = { model_breaker: { open: true, open_until: null, reason: null, since: before(10), status: 402 } };
+    expect(un({ reason_code: "no_time" }, paused).body).toBe(want);
+  });
+
+  it("offers Try again until the day's asks are used up", () => {
+    expect(un({}).canSuggest).toBe(true);
+    expect(un({ suggest_left: 2 }).canSuggest).toBe(true);
+    expect(un({ suggest_left: 0 }).canSuggest).toBe(false);
+  });
+});
+
+describe("work tabs: 5.8 declined", () => {
+  const dismissed = { dismissed_at: before(5) };
+
+  it("keeps the suggestions and says how many", () => {
+    expect(as(band(mk({ profile: profile(), tabs: tabsOf(dismissed) })), "declined")).toEqual({
+      kind: "declined", action: "see", line: "No work tabs. The agent's 3 suggestions are kept in case you want them.",
+    });
+    expect(as(band(mk({ profile: profile({ tabs: SUGGESTIONS!.slice(0, 1) }), tabs: tabsOf(dismissed) })), "declined")).toEqual({
+      kind: "declined", action: "see", line: "No work tabs. The agent's suggestion is kept in case you want it.",
+    });
+    expect(as(band(mk({ profile: profile({ state: "not_enough", tabs: [] }), tabs: tabsOf(dismissed) })), "declined")).toEqual({
+      kind: "declined", action: "add", line: "No work tabs. You can add one whenever you like.",
+    });
+  });
+
+  it("a decline from before a reconnect does not count: the question is asked again", () => {
+    const s = mk({ profile: profile(), tabs: tabsOf({ dismissed_at: before(600), reconnected_at: before(60) }) });
+    expect(kindOf(s)).toBe("ready");
+  });
+});
+
+describe("work tabs: after a reconnect", () => {
+  const items = [tab(), tab({ id: "t2", name: "Client billing", about: "Invoices", state: "filling", open: null, your_move: null })];
+
+  it("asks to keep or change the tabs she has, without re-proposing", () => {
+    const s = mk({ profile: profile({ state: "requested" }), tabs: tabsOf({ items, answered_at: before(9000), reconnected_at: before(20) }) });
+    const b = as(band(s), "reconnect");
+    expect(b.story).toBe("Gmail is connected again. Your work tabs are kept as they were.");
+    expect(b.ask).toBe("Shall the agent go on filling these 2 tabs, or do you want to change them?");
+    expect(b.rows.map((r) => [r.name, r.about, r.right, r.tag])).toEqual([
+      ["Hiring", "Candidates, interviews and offers", null, null],
+      ["Client billing", "Invoices", null, null],
+    ]);
+    expect(b.keepToast).toBe("Saved. The agent goes on filling your work tabs.");
+  });
+
+  it("in the singular for one tab, and leaves out tabs she turned off or deleted", () => {
+    const s = mk({ tabs: tabsOf({ items: [tab(), tab({ id: "t9", name: "Old", state: "off" })], reconnected_at: before(20) }) });
+    const b = as(band(s), "reconnect");
+    expect(b.ask).toBe("Shall the agent go on filling this tab, or do you want to change it?");
+    expect(b.rows.map((r) => r.name)).toEqual(["Hiring"]);
+    expect(b.keepToast).toBe("Saved. The agent goes on filling your work tab.");
+  });
+
+  it("is answered once she saves or keeps after the reconnect", () => {
+    const s = mk({ tabs: tabsOf({ items, reconnected_at: before(20), answered_at: before(5) }) });
+    expect(kindOf(s)).toBe("list");
+  });
+});
+
+describe("work tabs: 5.7 the confirmed list", () => {
+  it("says the tabs are being made while any is pending", () => {
+    const b = as(band(mk({ tabs: tabsOf({ items: [tab({ state: "being_made" }), tab({ id: "t2", state: "ours" })], answered_at: before(1) }) })), "list");
+    expect(b.story).toBe("Saved. The agent adds these to your sheet at its next read, within 5 minutes, then fills them.");
+  });
+
+  it("then how many it keeps up to date, with the sorting progress when sent", () => {
+    const one = as(band(mk({ tabs: tabsOf({ items: [tab()] }) })), "list");
+    expect(one.story).toBe("The agent keeps 1 work tab up to date in your sheet.");
+    const two = as(band(mk({
+      tabs: tabsOf({ items: [tab(), tab({ id: "t2", state: "filling" }), tab({ id: "t3", state: "off" })], routing: { done: 140, total: 600 } }),
+    })), "list");
+    expect(two.story).toBe("The agent keeps 2 work tabs up to date in your sheet. Sorting your open conversations into them: 140 of 600.");
+    const sorted = as(band(mk({ tabs: tabsOf({ items: [tab()], routing: { done: 600, total: 600 } }) })), "list");
+    expect(sorted.story).toBe("The agent keeps 1 work tab up to date in your sheet.");
+  });
+
+  it("ends with the short always-on line", () => {
+    const b = as(band(mk({ tabs: tabsOf({ items: [tab()], fixed: [{ name: "Act within 3 days", state: "live" }, { name: "Long-term", state: "live" }] }) })), "list");
+    expect(b.fixed).toBe("Always on: Act within 3 days and Long-term.");
+  });
+
+  it("counts new suggestions only when they are newer than her last answer", () => {
+    const items = [tab({ key: "k1" })];
+    const newer = as(band(mk({ profile: profile({ at: before(5) }), tabs: tabsOf({ items, answered_at: before(60) }) })), "list");
+    expect(newer.fresh).toBe(2);
+    const older = as(band(mk({ profile: profile({ at: before(90) }), tabs: tabsOf({ items, answered_at: before(60) }) })), "list");
+    expect(older.fresh).toBe(0);
+    const working = as(band(mk({ profile: profile({ state: "requested" }), tabs: tabsOf({ items }) })), "list");
+    expect(working.working).toBe(true);
+  });
+
+  it("draws each tab state in words, never colour alone", () => {
+    const url = "https://docs.google.com/spreadsheets/d/1AbC/edit#gid=0";
+    expect(tabLine(item({ state: "being_made", createdAt: Date.parse(before(5)) }), url, NOW))
+      .toMatchObject({ tag: "Being made", note: null, href: null, action: null });
+    expect(tabLine(item({ state: "being_made", createdAt: Date.parse(before(16)) }), url, NOW).note)
+      .toBe("Taking longer than usual. The agent tries again at every read.");
+    expect(tabLine(item({ state: "failed" }), url, NOW))
+      .toMatchObject({ tag: "Being made", note: "Taking longer than usual. The agent tries again at every read." });
+    expect(tabLine(item({ state: "filling", gid: 42 }), url, NOW))
+      .toMatchObject({ right: "Filling in", href: "https://docs.google.com/spreadsheets/d/1AbC/edit#gid=42" });
+    expect(tabLine(item({ state: "ours", open: 12, yourMove: 5, gid: 7 }), url, NOW))
+      .toMatchObject({ right: "12 open · 5 need you", href: "https://docs.google.com/spreadsheets/d/1AbC/edit#gid=7" });
+    // No gid, no link: a link to the sheet would not open that tab.
+    expect(tabLine(item({ state: "ours" }), url, NOW).href).toBeNull();
+    expect(tabLine(item({ state: "ours", open: null }), url, NOW).right).toBe("Filling in");
+    expect(tabLine(item({ state: "off" }), url, NOW)).toMatchObject({ tag: "Off", muted: true });
+    expect(tabLine(item({ state: "deleted" }), url, NOW)).toMatchObject({
+      tag: "Deleted in your sheet", muted: true, action: "bring_back",
+      note: "You deleted this tab in your sheet, so the agent stopped filling it.",
+    });
+    expect(tabLine(item({ state: "claimed", name: "Billing" }), url, NOW)).toMatchObject({
+      tag: "Name already used", action: "rename",
+      note: "Your sheet already has a tab named “Billing” that the agent did not make, so it did not add this one.",
+    });
+    expect(tabLine(item({ state: null }), url, NOW)).toMatchObject({ tag: null, right: null, note: null });
+  });
+
+  it("words the counts", () => {
+    expect(tabCounts(12, 5)).toBe("12 open · 5 need you");
+    expect(tabCounts(12, 1)).toBe("12 open · 1 needs you");
+    expect(tabCounts(12, 0)).toBe("12 open");
+    expect(tabCounts(12, null)).toBe("12 open");
+    expect(tabCounts(0, 0)).toBe("Nothing open");
+    expect(tabCounts(1200, 30)).toBe("1,200 open · 30 need you");
+  });
+});
+
+describe("work tabs: names", () => {
+  const ctx = { others: [] as string[], reserved: DEFAULT_RESERVED };
+  const say = (name: string, c = ctx) => nameProblem(name, c)?.text ?? null;
+
+  it("cleans before checking: line breaks, control and direction characters, runs of spaces", () => {
+    expect(cleanTabText("  Client \n\n billing\t ")).toBe("Client billing");
+    expect(cleanTabText("Hir\u0007ing\u202E")).toBe("Hiring");
+    expect(say("  Hiring  ")).toBeNull();
+  });
+
+  it("gives each rule its exact sentence", () => {
+    expect(say("   ")).toBe("Give this tab a name.");
+    expect(say("H")).toBe("Use at least 2 characters.");
+    expect(say("Hi")).toBeNull();
+    expect(say("a".repeat(30))).toBeNull();
+    expect(say("a".repeat(31))).toBe("Keep the name to 30 characters. This one has 31.");
+    expect(say("Client/billing")).toBe("A tab name can't use \\ / ? * [ ] or a colon.");
+    for (const c of ["\\", "?", "*", "[", "]", ":"]) expect(say(`Bill${c}ing`)).toBe("A tab name can't use \\ / ? * [ ] or a colon.");
+    for (const c of ["=", "+", "-", "@", "'"]) expect(say(`${c}Billing`)).toBe("Start the name with a letter or a number.");
+  });
+
+  it("counts characters as people do, not UTF-16 units", () => {
+    expect(say("😀".repeat(30))).toBeNull();
+    expect(say("😀".repeat(31))).toBe("Keep the name to 30 characters. This one has 31.");
+  });
+
+  it("refuses the agent's own tabs, case ignored, from the payload's list", () => {
+    expect(say("long-TERM")).toBe("“Long-term” is one of the agent's own tabs. Choose another name.");
+    expect(say("Finance")).toBeNull();
+    expect(say("Finance", { others: [], reserved: ["Finance"] })).toBe("“Finance” is one of the agent's own tabs. Choose another name.");
+  });
+
+  it("refuses a repeated name, case and spacing ignored", () => {
+    expect(say("client  BILLING", { others: ["Client billing"], reserved: DEFAULT_RESERVED }))
+      .toBe("Two tabs can't share a name. “client BILLING” is already in this list.");
+  });
+
+  it("words the server-only rules", () => {
+    expect(tabErrorText("used_in_sheet", { name: "Billing" }))
+      .toBe("Your sheet already has a tab named “Billing”. Choose another name, or rename that tab in your sheet.");
+    expect(tabErrorText("too_many", { max: 7 })).toBe("7 work tabs is the most the agent keeps. Untick one to add another.");
+    expect(tabErrorText("about_too_long", { n: 121 })).toBe("Keep the description to 120 characters. This one has 121.");
+  });
+
+  it("lists names the way the band says them", () => {
+    expect(listNames(["A"])).toBe("A");
+    expect(listNames(["A", "B"])).toBe("A and B");
+    expect(listNames(["A", "B", "C"])).toBe("A, B and C");
+  });
+});
+
+describe("work tabs: the form", () => {
+  const five = [sug("a", "A1", 5), sug("b", "B1", 50), sug("c", "C1", 20), sug("d", "D1", 40), sug("e", "E1", 30)];
+
+  it("ticks every suggestion, or only the largest when there are more than the cap", () => {
+    expect(newTabForm(five, 7).rows.every((r) => r.on)).toBe(true);
+    const capped = newTabForm(five, 3);
+    expect(capped.rows.filter((r) => r.on).map((r) => r.name)).toEqual(["B1", "D1", "E1"]);
+    // The agent's order is kept on screen.
+    expect(capped.rows.map((r) => r.name)).toEqual(["A1", "B1", "C1", "D1", "E1"]);
+  });
+
+  it("refuses a tick past the cap, and an unticked row drops its error", () => {
+    let f = newTabForm(five, 3);
+    expect(tickRow(f, "s0", true, 3)).toBe(f);
+    f = { ...f, errors: { s1: { name: "x" } } };
+    const off = tickRow(f, "s1", false, 3);
+    expect(off.errors.s1).toBeUndefined();
+    expect(tickRow(off, "s0", true, 3).rows[0].on).toBe(true);
+  });
+
+  it("clears an error as soon as its field changes, and only that field's", () => {
+    const f: TabForm = { mode: "new", rows: newTabForm(five, 7).rows, errors: { s0: { name: "n", about: "a" } } };
+    expect(renameRow(f, "s0", "A2").errors.s0).toEqual({ about: "a" });
+    expect(describeRow(f, "s0", "x").errors.s0).toEqual({ name: "n" });
+  });
+
+  it("adds a ticked empty row of her own, refused at the cap; only that kind can be removed", () => {
+    const f = newTabForm(five.slice(0, 2), 3);
+    const { form, rid } = addOwnRow(f, 3);
+    expect(rid).toBe("o0");
+    expect(form.rows[2]).toMatchObject({ origin: "own", name: "", on: true });
+    expect(addOwnRow(form, 3).rid).toBeNull();
+    expect(removeRow(form, "o0").rows).toHaveLength(2);
+    expect(removeRow(form, "s0")).toBe(form);
+  });
+
+  it("checks ticked rows only, and marks the later of two equal names", () => {
+    let f = newTabForm([sug("a", "Billing", 9), sug("b", "billing", 8), sug("c", "Inbox", 7), sug("d", "", 6)], 7);
+    f = tickRow(f, "s3", false, 7);
+    const checked = checkForm(f, DEFAULT_RESERVED, 7);
+    expect(checked.errors.s0).toBeUndefined();
+    expect(checked.errors.s1?.name).toBe("Two tabs can't share a name. “billing” is already in this list.");
+    expect(checked.errors.s2?.name).toBe("“Inbox” is one of the agent's own tabs. Choose another name.");
+    expect(checked.errors.s3).toBeUndefined();
+    expect(firstError(checked)).toEqual({ rid: "s1", field: "name" });
+  });
+
+  it("checks one field on leaving it against every other ticked row", () => {
+    const f = newTabForm([sug("a", "Billing", 9), sug("b", "Billing", 8)], 7);
+    expect(checkRow(f, "s0", DEFAULT_RESERVED).errors.s0?.name).toMatch(/^Two tabs can't share a name\./);
+  });
+
+  it("checks a description of her own, and puts the about error after the name's", () => {
+    const { form, rid } = addOwnRow(newTabForm([], 7), 7);
+    const f = describeRow(renameRow(form, rid!, "Finance"), rid!, "x".repeat(121));
+    const checked = checkForm(f, DEFAULT_RESERVED, 7);
+    expect(checked.errors.o0).toEqual({ about: "Keep the description to 120 characters. This one has 121." });
+    expect(firstError(checked)).toEqual({ rid: "o0", field: "about" });
+  });
+
+  it("says the count line, and blocks the primary when nothing is ticked", () => {
+    const f = newTabForm(five.slice(0, 3), 7);
+    expect(countLine(f, 7)).toEqual({ text: "3 tabs will be added to your sheet.", blocked: false, limit: false });
+    const one = tickRow(tickRow(f, "s0", false, 7), "s1", false, 7);
+    expect(countLine(one, 7)?.text).toBe("1 tab will be added to your sheet.");
+    const none = tickRow(one, "s2", false, 7);
+    expect(countLine(none, 7)).toEqual({ text: "No tab is ticked. Tick at least one, or choose Not now.", blocked: true, limit: false });
+    expect(countLine(f, 3)).toEqual({ text: "3 work tabs is the most the agent keeps. Untick one to add another.", blocked: false, limit: true });
+  });
+
+  it("in Edit tabs: every tab a row, then the suggestions not yet tabs, unticked", () => {
+    const items = [item({ id: "x", name: "Hiring", key: "k1" }), item({ id: "y", name: "Old", state: "off" }), item({ id: "z", name: "Gone", state: "deleted" })];
+    const f = editTabForm(items, readTabs(mk({ profile: profile() })).profile!.suggestions);
+    expect(f.rows.map((r) => [r.origin, r.name, r.on])).toEqual([
+      ["tab", "Hiring", true], ["tab", "Old", false], ["tab", "Gone", false],
+      ["suggestion", "Client billing", false], ["suggestion", "Vendor contracts", false],
+    ]);
+    expect(rowSide(f.rows[0])).toBe("3 open · 1 needs you");
+    expect(rowSide(f.rows[1])).toBe("Off");
+    expect(rowSide(f.rows[3])).toBe("31 conversations");
+    expect(countLine(f, 7)).toEqual({ text: "No changes yet.", blocked: true, limit: false });
+    expect(isDirty(f)).toBe(false);
+    expect(countLine(tickRow(f, "s0", true, 7), 7)).toBeNull();
+  });
+
+  it("in Edit tabs: notes what each change does", () => {
+    const items = [item({ id: "x", name: "Hiring" }), item({ id: "y", name: "Old", state: "off" }), item({ id: "z", name: "Gone", state: "deleted" })];
+    let f = editTabForm(items, []);
+    f = tickRow(f, "t0", false, 7);
+    expect(rowNote(f.rows[0])).toBe("The agent will stop updating this tab. It stays in your sheet until you delete it there.");
+    f = tickRow(f, "t1", true, 7);
+    expect(rowNote(f.rows[1])).toBe("The agent will keep this tab up to date again.");
+    f = tickRow(f, "t2", true, 7);
+    expect(rowNote(f.rows[2])).toBe("The agent will add this tab again, filled from your mail.");
+    const renamed = renameRow(editTabForm(items, []), "t0", "Recruiting");
+    expect(rowNote(renamed.rows[0])).toBe("The tab is renamed in your sheet too.");
+    expect(isDirty(renamed)).toBe(true);
+    expect(rowNote(editTabForm(items, []).rows[0])).toBeNull();
+  });
+
+  it("names each checkbox for the current name, never for a sample subject", () => {
+    const f = editTabForm([item({ name: "Hiring" })], [sug("k", "Billing", 3)]);
+    expect(tickLabel(f.rows[0], "edit")).toBe("Keep the Hiring tab");
+    expect(tickLabel(f.rows[1], "edit")).toBe("Make a tab for Billing");
+    expect(tickLabel(renameRow(f, "s0", "  Client  billing ").rows[1], "new")).toBe("Make a tab for Client billing");
+    const own = addOwnRow(newTabForm([], 7), 7).form.rows[0];
+    expect(tickLabel(own, "new")).toBe("Make a tab for your new tab");
+    expect(rowSide(own)).toBe("Yours");
+  });
+
+  it("adds suggestions that arrive while the form is open, unticked, keeping what she typed", () => {
+    const f = renameRow(newTabForm([sug("a", "Billing", 9)], 7), "s0", "Invoices");
+    const more = [sug("a", "Billing", 9), sug("b", "Hiring", 4)];
+    expect(freshForForm(f, more)).toBe(1);
+    const next = appendSuggestions(f, more);
+    expect(next.rows.map((r) => [r.name, r.on])).toEqual([["Invoices", true], ["Hiring", false]]);
+    expect(appendSuggestions(next, more)).toBe(next);
+  });
+
+  it("sends the ticked rows, cleaned, in screen order, with the existing tab's id", () => {
+    let f = editTabForm([item({ id: "x", name: "Hiring", key: "k1", about: "People" })], [sug("k2", "Billing", 3)]);
+    f = tickRow(renameRow(f, "s0", "  Client \n billing "), "s0", true, 7);
+    const { form, rid } = addOwnRow(f, 7);
+    f = renameRow(form, rid!, "Finance");
+    expect(choicesOf(f)).toEqual({
+      items: [
+        { id: "x", key: "k1", name: "Hiring", about: "People" },
+        { key: "k2", name: "Client billing", about: null },
+        { key: null, name: "Finance", about: null },
+      ],
+      rids: ["t0", "s0", "o0"],
+    });
+  });
+
+  it("keeps the list as it stands, plus one deleted tab brought back", () => {
+    const items = [item({ id: "a", name: "A" }), item({ id: "b", name: "B", state: "off" }), item({ id: "c", name: "C", state: "deleted" })];
+    expect(keptChoices(items).map((c) => c.id)).toEqual(["a"]);
+    expect(keptChoices(items, "c").map((c) => c.id)).toEqual(["a", "c"]);
+  });
+});
+
+describe("work tabs: the server's 422", () => {
+  const f = tickRow(newTabForm([sug("a", "Billing", 9), sug("b", "Hiring", 8), sug("c", "Vendors", 7)], 7), "s1", false, 7);
+  const { rids } = choicesOf(f);
+
+  it("puts each error under the row its index points at, in the server's words", () => {
+    const body = { errors: [{ index: 1, field: "name", code: "used_in_sheet", message: "Your sheet already has a tab named “Vendors”. Choose another name, or rename that tab in your sheet." }] };
+    const laid = serverTabErrors(body, rids, f, 7);
+    expect(rids).toEqual(["s0", "s2"]);
+    expect(laid?.form.errors.s2?.name).toBe(body.errors[0].message);
+    expect(laid?.band).toBeNull();
+  });
+
+  it("reads the list inside a FastAPI `detail` too, and words a code it got no message for", () => {
+    const laid = serverTabErrors({ detail: { errors: [{ index: 0, field: "name", code: "in_sheet" }] } }, rids, f, 7);
+    expect(laid?.form.errors.s0?.name).toBe("Your sheet already has a tab named “Billing”. Choose another name, or rename that tab in your sheet.");
+  });
+
+  it("an error with no row becomes the band's line; a body with no list is not a row error", () => {
+    const laid = serverTabErrors({ errors: [{ code: "too_many", message: "7 work tabs is the most the agent keeps. Untick one to add another." }] }, rids, f, 7);
+    expect(laid?.band).toBe("7 work tabs is the most the agent keeps. Untick one to add another.");
+    expect(serverTabErrors({ detail: [{ loc: ["body"], msg: "x" }] }, rids, f, 7)).toBeNull();
+    expect(serverTabErrors({}, rids, f, 7)).toBeNull();
+  });
+
+  it("says what failed when nothing came back", () => {
+    expect(tabsNothingSaved("the server did not answer")).toBe("Nothing was saved — the server did not answer.");
+    expect(tabsNothingSaved("")).toBe("Nothing was saved — the server did not answer.");
+  });
+});
+
+describe("work tabs: sample subjects", () => {
+  it("are quoted, cut to 60 characters, at most three, and cleaned", () => {
+    const long = "R".repeat(80);
+    expect(exampleLine(["Offer letter for Priya", `Interview\u202E moved\nto Friday`, long, "fourth"]))
+      .toBe(`For example: “Offer letter for Priya”, “Interview moved to Friday”, “${"R".repeat(59)}…”`);
+  });
+
+  it("show nothing for no samples or a malformed answer", () => {
+    expect(exampleLine([])).toBeNull();
+    expect(exampleLine(["", "   "])).toBeNull();
+    expect(exampleLine(undefined)).toBeNull();
+    expect(exampleLine("Press Make these tabs")).toBeNull();
+  });
+
+  it("are never part of the status the band reads", () => {
+    // The contract keeps them out of the status payload; a stray field there
+    // is not read into anything the band draws.
+    const s = mk({ profile: profile({ tabs: [{ ...SUGGESTIONS![0], sample_subjects: ["secret"] } as never] }) });
+    expect(JSON.stringify(tabsBand(s, stateOf(s), NOW))).not.toContain("secret");
   });
 });
