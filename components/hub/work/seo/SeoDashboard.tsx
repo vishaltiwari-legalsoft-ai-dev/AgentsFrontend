@@ -19,12 +19,16 @@
  */
 
 import { useEffect, useState } from "react";
-import { seoBrandDetail, type SeoBrandCard, type SeoRun, type SeoTodo } from "@/lib/api";
+import { seoBrandDetail, seoHistory, type SeoBrandCard, type SeoRun, type SeoTodo } from "@/lib/api";
 import { loadPending, useLoadSession, type Load } from "@/lib/load";
 import { GSC_CONNECT_UNAVAILABLE, GSC_MISMATCH, gscNotice, plainMessage, plainNotes, readGsc } from "@/components/console/seo/seo";
 import { useHub } from "../../context";
 import { n } from "../../model";
 import { Blank, Oops, Wait } from "../../ui";
+import {
+  dayWords, historyReadError, historyWindows, keywordRows, placeWords, rankHeadline, rankSeries,
+  stitchHistory, utcToday, type KeywordRow, type RankSeries,
+} from "./rankHistory";
 
 /* ------------------------------------------------------------ derivation -- */
 
@@ -204,6 +208,239 @@ function OppBars({ todos }: { todos: SeoTodo[] }) {
   );
 }
 
+/* ---------------------------------------------------------- rank history -- */
+
+/** Every rank check the brand has had, from the permanent history — not the
+ *  rolling last 12. The line is the page-one share on a true time axis, broken
+ *  wherever a day went unchecked; the counts are in the readout. The keyword
+ *  table sits behind one disclosure, because a page of forty keywords is a
+ *  wall and the sentence above it already says where the brand stands. */
+function RankHistory({ brandId }: { brandId: string }) {
+  const { revision } = useHub();
+  const session = useLoadSession();
+  const [hist, setHist] = useState<Load<ReturnType<typeof stitchHistory> & { brandId: string }>>(loadPending);
+  const [beat, setBeat] = useState(0);
+  const [showKeywords, setShowKeywords] = useState(false);
+
+  useEffect(() => {
+    setShowKeywords(false);
+    void session.run(
+      "seo-rank-history",
+      (s) => Promise.all(historyWindows(utcToday()).map((w) => seoHistory(brandId, w, { signal: s })))
+        .then((pages) => ({ ...stitchHistory(pages), brandId }))
+        .catch((e: unknown) => { throw historyReadError(e); }),
+      setHist,
+      "The rank history could not be read.",
+      { keepStale: true },
+    );
+  }, [session, brandId, revision, beat]);
+
+  // Another brand's history is never drawn under this brand's name while the
+  // new one is read.
+  const mine = hist.data && hist.data.brandId === brandId ? hist.data : null;
+
+  if (!mine) {
+    if (hist.phase === "failed") {
+      return (
+        <Oops
+          what="The rank history could not be read."
+          error={plainMessage(hist.error, "The server did not say why. Try again in a moment.")}
+          onRetry={() => setBeat((b) => b + 1)}
+        />
+      );
+    }
+    return <Wait what="Reading the rank history" rows={3} />;
+  }
+
+  const series = rankSeries(mine.rankDays);
+  const keywords = keywordRows(mine.rankDays);
+
+  if (!mine.rankDays.length) {
+    return (
+      <p className="sdb-calm">
+        No rank check is on record for this brand yet. Check now in the console records where it
+        ranks for its seed keywords, and every check after that is kept here.
+      </p>
+    );
+  }
+  if (!series.points.length) {
+    return (
+      <p className="sdb-calm">
+        This brand tracks no keywords — it is measured through Search Console — so there is no rank
+        history to draw. Each of its {n(mine.rankDays.length)} checked day{mine.rankDays.length === 1 ? "" : "s"} tracked none.
+      </p>
+    );
+  }
+
+  return (
+    <>
+      <p className="sdb-hist__lead">{rankHeadline(series)}</p>
+      <RankChart series={series} />
+      <div className="sdb-hist__legend" aria-hidden="true">
+        <span><i className="is-a" />Page 1 (top 10)</span>
+        <span><i className="is-b" />Top 3</span>
+      </div>
+      {series.segments.length > 1 && (
+        <p className="sdb-calm">Breaks in the line are days with no rank check. Nothing is drawn across them.</p>
+      )}
+      {series.untrackedDays > 0 && (
+        <p className="sdb-calm">
+          {n(series.untrackedDays)} checked day{series.untrackedDays === 1 ? "" : "s"} tracked no keyword and{" "}
+          {series.untrackedDays === 1 ? "is" : "are"} left off the chart — no measurement, which is not the same as 0%.
+        </p>
+      )}
+      {mine.store === "offline" && (
+        <p className="sdb-calm">Local mode keeps only the last 12 days, so this is not the full history.</p>
+      )}
+      {keywords.length > 0 && (
+        <div className="sdb-hist__kw">
+          <button
+            type="button"
+            className="sdb-link"
+            aria-expanded={showKeywords}
+            onClick={() => setShowKeywords((v) => !v)}
+          >
+            {showKeywords ? "Hide the keywords" : `Every keyword (${n(keywords.length)})`}
+          </button>
+          {showKeywords && <KeywordTable rows={keywords} />}
+        </div>
+      )}
+    </>
+  );
+}
+
+function RankChart({ series }: { series: RankSeries }) {
+  const [at, setAt] = useState<number | null>(null);
+  const pts = series.points;
+  const W = 720, H = 210;
+  const pad = { l: 40, r: 118, t: 18, b: 30 };
+  const span = Math.max(1, series.spanDays - 1);
+  const x = (d: number) => (series.spanDays <= 1 ? (pad.l + W - pad.r) / 2 : pad.l + (d / span) * (W - pad.l - pad.r));
+  const y = (v: number) => pad.t + (1 - v / 100) * (H - pad.t - pad.b);
+  const line = (idx: number[], key: "top10Share" | "top3Share") =>
+    idx.map((i, k) => `${k ? "L" : "M"}${x(pts[i].x).toFixed(1)} ${y(pts[i][key]).toFixed(1)}`).join(" ");
+  const area = (idx: number[]) =>
+    `${line(idx, "top10Share")} L${x(pts[idx[idx.length - 1]].x).toFixed(1)} ${y(0)} L${x(pts[idx[0]].x).toFixed(1)} ${y(0)} Z`;
+
+  const last = pts[pts.length - 1];
+  const first = pts[0];
+  const cursor = at === null ? null : Math.max(0, Math.min(pts.length - 1, at));
+  const read = cursor === null ? null : pts[cursor];
+
+  const nearest = (px: number) => {
+    let best = 0;
+    pts.forEach((p, i) => { if (Math.abs(x(p.x) - px) < Math.abs(x(pts[best].x) - px)) best = i; });
+    return best;
+  };
+
+  return (
+    <div
+      className="sdb-hist"
+      tabIndex={0}
+      role="group"
+      aria-label="Rank history chart. Use the left and right arrow keys to read each checked day."
+      onKeyDown={(e) => {
+        if (e.key === "ArrowLeft") { e.preventDefault(); setAt((c) => Math.max(0, (c ?? pts.length - 1) - 1)); }
+        if (e.key === "ArrowRight") { e.preventDefault(); setAt((c) => Math.min(pts.length - 1, (c ?? pts.length - 2) + 1)); }
+        if (e.key === "Home") { e.preventDefault(); setAt(0); }
+        if (e.key === "End") { e.preventDefault(); setAt(pts.length - 1); }
+        if (e.key === "Escape") setAt(null);
+      }}
+      onBlur={() => setAt(null)}
+    >
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        role="img"
+        aria-label={`Page-one share of tracked keywords on ${n(pts.length)} checked days from ${dayWords(first.day)} to ${dayWords(last.day)}: ${first.top10} of ${first.tracked} at the start, ${last.top10} of ${last.tracked} at the latest check.`}
+        onMouseMove={(e) => {
+          const box = (e.currentTarget as SVGSVGElement).getBoundingClientRect();
+          setAt(nearest(((e.clientX - box.left) / box.width) * W));
+        }}
+        onMouseLeave={() => setAt(null)}
+      >
+        {[25, 50, 75, 100].map((v) => (
+          <g key={v}>
+            <line className="sdb-gline" x1={pad.l} x2={W - pad.r} y1={y(v)} y2={y(v)} />
+            <text className="sdb-hist__axis" x={pad.l - 8} y={y(v) + 3.5} textAnchor="end">{v}%</text>
+          </g>
+        ))}
+        <line className="sdb-axis" x1={pad.l} x2={W - pad.r} y1={y(0)} y2={y(0)} />
+
+        {series.segments.filter((s) => s.length > 1).map((s) => (
+          <g key={`s${s[0]}`}>
+            <path className="sdb-area" d={area(s)} />
+            <path className="sdb-line sdb-line--soft" d={line(s, "top3Share")} />
+            <path className="sdb-line" d={line(s, "top10Share")} />
+          </g>
+        ))}
+        {/* Every checked day is a dot, so a day standing alone between two
+            gaps is still visible. */}
+        {pts.map((p) => (
+          <circle key={`d${p.day}`} className="sdb-dot" cx={x(p.x)} cy={y(p.top10Share)} r={pts.length > 60 ? 2 : 3} />
+        ))}
+
+        <text className="sdb-hist__end" x={W - pad.r + 14} y={y(last.top10Share) + 4}>
+          {last.top10}/{last.tracked}
+        </text>
+        <text className="sdb-hist__axis" x={W - pad.r + 14} y={y(last.top10Share) + 18}>on page 1</text>
+
+        <text className="sdb-hist__axis" x={x(first.x)} y={H - 10} textAnchor={series.spanDays <= 1 ? "middle" : "start"}>
+          {dayWords(first.day)}
+        </text>
+        {series.spanDays > 1 && (
+          <text className="sdb-hist__axis" x={x(last.x)} y={H - 10} textAnchor="end">{dayWords(last.day)}</text>
+        )}
+
+        {read && (
+          <>
+            <line className="sdb-cross" x1={x(read.x)} x2={x(read.x)} y1={pad.t} y2={y(0)} />
+            <circle className="sdb-hoverdot" cx={x(read.x)} cy={y(read.top10Share)} r={4.5} />
+          </>
+        )}
+      </svg>
+      {read && (
+        <div className="sdb-tip" style={{ left: `${(x(read.x) / W) * 100}%` }} role="status">
+          <b>{dayWords(read.day)} · {read.top10} of {read.tracked} on page 1</b>
+          <span>{read.top3} in the top 3 · {read.unranked} not in the top 10</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function KeywordTable({ rows }: { rows: KeywordRow[] }) {
+  return (
+    <table className="tbl sdb-kw">
+      <caption className="vh">Every tracked keyword: where it started, where it is, and its best place</caption>
+      <thead>
+        <tr>
+          <th scope="col">Keyword</th>
+          <th scope="col" className="num">First check</th>
+          <th scope="col" className="num">Latest</th>
+          <th scope="col" className="num">Best</th>
+          <th scope="col" className="num">Change</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.keyword}>
+            <td>
+              {r.keyword}
+              {!r.current && <span className="sdb-kw__note">no longer tracked · last {dayWords(r.latestDay)}</span>}
+            </td>
+            <td className="num">{placeWords(r.first)} <span className="sdb-kw__day">{dayWords(r.firstDay)}</span></td>
+            <td className="num">{placeWords(r.latest)}</td>
+            <td className="num">{r.best === null ? "—" : `#${r.best}`}</td>
+            <td className={`num${r.gained !== null && r.gained > 0 ? " is-up" : ""}`}>
+              {r.gained === null ? "—" : r.gained > 0 ? `▲ ${r.gained}` : r.gained < 0 ? `▼ ${-r.gained}` : "±0"}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 /* -------------------------------------------------------------- the page -- */
 
 export function SeoDashboard({ card, connectReady, onOpenConsole }: {
@@ -238,11 +475,16 @@ export function SeoDashboard({ card, connectReady, onOpenConsole }: {
   if (detail.phase === "loading" && !detail.data) return <Wait what="Reading the record" rows={4} />;
 
   if (!run) {
+    // Rank checks are kept apart from crawls, so a brand with no crawl can
+    // still have a rank history — and it is shown rather than hidden.
     return (
-      <Blank title="No crawl on record for this brand yet.">
-        Run the first crawl from the console and this dashboard fills itself — health, trend, the
-        fix queue, the lot.
-      </Blank>
+      <div className="sdb">
+        <Blank title="No crawl on record for this brand yet.">
+          Run the first crawl from the console and this dashboard fills itself — health, trend, the
+          fix queue, the lot.
+        </Blank>
+        <RankHistoryCard brandId={brandId} />
+      </div>
     );
   }
 
@@ -407,7 +649,21 @@ export function SeoDashboard({ card, connectReady, onOpenConsole }: {
           </header>
           <OppBars todos={run.todos} />
         </section>
+
+        <RankHistoryCard brandId={brandId} />
       </div>
     </div>
+  );
+}
+
+function RankHistoryCard({ brandId }: { brandId: string }) {
+  return (
+    <section className="sdb-card sdb-card--history">
+      <header>
+        <h3>Where you rank, over time</h3>
+        <p>every rank check on record, not just the latest twelve</p>
+      </header>
+      <RankHistory brandId={brandId} />
+    </section>
   );
 }

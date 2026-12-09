@@ -689,11 +689,28 @@ export interface RunRow {
   took_seconds: number | null;
   /** The picture the run made, when it made one. */
   image: string | null;
+  /** Who filed the row: a teammate's email, or `cron@scheduler` for scheduled
+   *  work. */
   user: string;
+  /** True when the scheduler filed this row. Optional: a backend from before
+   *  the team view does not send it — read it through `runWho()` in
+   *  `components/hub/panels/runs.ts`, which falls back to `user`. */
+  scheduled?: boolean;
 }
 
+/** The first page of `GET /api/runs` — the list plus the overview the facets
+ *  and the week block are counted from. */
 export interface RunsPage {
   runs: RunRow[];
+  /** Resumes the list after its last row; `null` is the only "the record
+   *  ended". A page can hold fewer than `limit` rows — even none — and still
+   *  carry a cursor, when the filters examined their 500-row ceiling first.
+   *  Optional: a backend from before paging does not send it, and absent must
+   *  read as "no further page", never as an error. */
+  next_cursor?: string | null;
+  /** Rows the list examined for this page. Optional, as above. */
+  page_scanned?: number;
+  continuation?: false;
   /** Every run this caller has ever filed. `null` when the count could not be
    *  read — never rendered as 0, which would claim they had never run one. */
   total: number | null;
@@ -722,6 +739,25 @@ export interface RunsPage {
   live: { running: number; queued: number };
 }
 
+/** Every page after the first: rows and the next cursor only — no overview
+ *  re-read, so none of the facet, total or week keys. */
+export interface RunsContinuation {
+  runs: RunRow[];
+  next_cursor: string | null;
+  page_scanned: number;
+  continuation: true;
+}
+
+/** `GET /api/runs/team` — every teammate's runs and the scheduler's, admins
+ *  only. No facets, total or week block: those would need a whole-team scan. */
+export interface TeamRunsPage {
+  runs: RunRow[];
+  next_cursor: string | null;
+  page_scanned: number;
+  scope: "team";
+  agent: string;
+}
+
 export interface RunsQuery {
   limit?: number;
   agent?: string;
@@ -730,15 +766,34 @@ export interface RunsQuery {
   q?: string;
 }
 
-export function listRuns(query: RunsQuery = {}, opts?: RequestOptions): Promise<RunsPage> {
+/** The query string every runs route shares. A cursor is only valid for the
+ *  list that minted it, so the same filters ride along on every page. */
+function runsQueryString(query: RunsQuery, cursor?: string | null): string {
   const qs = new URLSearchParams();
   if (query.limit) qs.set("limit", String(query.limit));
   if (query.agent && query.agent !== "all") qs.set("agent", query.agent);
   if (query.state && query.state !== "all") qs.set("state", query.state);
   if (query.brand && query.brand !== "all") qs.set("brand", query.brand);
   if (query.q) qs.set("q", query.q);
+  if (cursor) qs.set("cursor", cursor);
   const tail = qs.toString();
-  return getJson<RunsPage>(`/api/runs${tail ? `?${tail}` : ""}`, opts);
+  return tail ? `?${tail}` : "";
+}
+
+export function listRuns(query: RunsQuery = {}, opts?: RequestOptions): Promise<RunsPage> {
+  return getJson<RunsPage>(`/api/runs${runsQueryString(query)}`, opts);
+}
+
+/** The next page of the caller's own record, from the cursor the previous page
+ *  handed back. A 503 `runs_index_missing` / `runs_unreadable` or a 422
+ *  `runs_bad_cursor` arrives as an `ApiError` — read it with `apiCode`. */
+export function listRunsMore(query: RunsQuery, cursor: string, opts?: RequestOptions): Promise<RunsContinuation> {
+  return getJson<RunsContinuation>(`/api/runs${runsQueryString(query, cursor)}`, opts);
+}
+
+/** Admins only: a non-admin is refused 403 before anything is read. */
+export function listTeamRuns(query: RunsQuery, cursor?: string | null, opts?: RequestOptions): Promise<TeamRunsPage> {
+  return getJson<TeamRunsPage>(`/api/runs/team${runsQueryString(query, cursor)}`, opts);
 }
 
 /* ---------------------------- News banner -------------------------------- */
@@ -3658,6 +3713,65 @@ export const seoRunKeywordLab = async (brandId: string) =>
 export const seoCompetitors = async (brandId: string, opts?: RequestOptions) =>
   getJson<SeoCompetitors>(`/api/seo-geo/competitors/${pathSegment(brandId)}`, opts);
 
+/** One day that had a rank check. A day with no check has no row at all —
+ *  draw it as a gap, never as zero. */
+export interface SeoRankDay {
+  day: string;               // YYYY-MM-DD
+  tracked: number;
+  top3: number;
+  top10: number;
+  unranked: number;
+  /** keyword → Serper top-10 place, or null when no page of the brand is in
+   *  the top 10. A keyword absent from a day was not tracked that day. */
+  positions: Record<string, number | null>;
+  /** when that day's (last) check ran; null for backfilled and rolling days */
+  checked_at: string | null;
+}
+
+/** A run as the history lists it — no todos, topics or GA. */
+export interface SeoHistoryRun {
+  run_id: string;
+  day: string;
+  recorded_at: string | null;
+  source: string;            // "live" | "backfill:<db>" | "latest"
+  trigger: string;
+  status: "ok" | "degraded";
+  degraded_reasons: string[];
+  degraded: string[];
+  summary: Record<string, unknown>;
+  insights: string[];
+  todo_count: number;
+  todos_not_shown: number;
+  gsc_rows: number | null;
+}
+
+export interface SeoHistory {
+  brand_id: string;
+  from: string;
+  to: string;
+  /** "firestore" = the permanent history; "offline" = local dev, last 12 days */
+  history_store: string;
+  /** oldest first */
+  rank_days: SeoRankDay[];
+  /** newest first, at most 100 */
+  runs: SeoHistoryRun[];
+  runs_truncated: boolean;
+}
+
+/** The brand's permanent SEO history over `from..to` (YYYY-MM-DD, inclusive;
+ *  at most 366 days a request). A failed read is a 500, never an empty list. */
+export const seoHistory = async (
+  brandId: string,
+  window: { from?: string; to?: string } = {},
+  opts?: RequestOptions,
+) => {
+  const qs = new URLSearchParams();
+  if (window.from) qs.set("from", window.from);
+  if (window.to) qs.set("to", window.to);
+  const tail = qs.toString();
+  return getJson<SeoHistory>(`/api/seo-geo/history/${pathSegment(brandId)}${tail ? `?${tail}` : ""}`, opts);
+};
+
 export async function seoSetCompetitors(brandId: string, domains: string[]): Promise<{ tracked: string[] }> {
   return putJson<{ tracked: string[] }>(`/api/seo-geo/competitors/${pathSegment(brandId)}`, { domains });
 }
@@ -4427,6 +4541,32 @@ export interface GeoBrandRow {
   auto_poll?: boolean;
   poll_interval_days?: number;
   next_due_at?: string | null;
+  /** When the engines last answered for this brand — including a check the
+   *  cron's wall clock cut short. `null`: never checked, or the config could
+   *  not be read. Absent: a backend from before the field. Read it through
+   *  `lastCheckedWords()` in `geo/edits.ts`, which keeps the three apart. */
+  last_checked_at?: string | null;
+  /** The last check that ran to the end; can be older than `last_checked_at`. */
+  last_completed_at?: string | null;
+}
+
+/** The span every GEO window route takes: a number of days, or the brand's
+ *  whole history. */
+export type GeoDays = number | "all";
+
+/** Which days a GEO window's figures actually cover — what the copy says
+ *  instead of the span that was asked for. */
+export interface GeoCoverage {
+  span: "all" | "days";
+  /** calendar days measured, from..to inclusive; 0 = never checked */
+  days: number;
+  /** first day of the measured range; null when never checked */
+  from: string | null;
+  /** today (UTC) */
+  to: string;
+  first_answer_day: string | null;
+  last_answer_day: string | null;
+  days_with_answers: number;
 }
 
 /** What `POST /api/geo/brands` answers with (201).
@@ -4661,7 +4801,16 @@ export interface GeoPersonaRollup {
 
 export interface GeoReport {
   brand_id: string;
+  /** The MEASURED span in calendar days — the clamped N, or first check to
+   *  today for `all`. Never the raw query value. */
   days: number;
+  /** Which days the figures cover. Optional per the deploy-skew law: a backend
+   *  from before whole-history windows does not send it, and the copy then
+   *  falls back to "the last {days} days". */
+  coverage?: GeoCoverage;
+  /** "Last checked 3 Nov": the newest of the config's stamps and the newest
+   *  answer this window read. Optional, as above. */
+  last_checked_at?: string | null;
   blended: GeoMetricBlock;
   engines: Record<string, GeoMetricBlock>;
   source_gap: { domain: string; count: number; example_prompt_ids: string[] }[];
@@ -4802,12 +4951,22 @@ export const geoPollStep = (
   req?: RequestOptions,
 ) => postJson<GeoPollProgress>(`/api/geo/brands/${brandId}/poll/step`, body, req);
 
-export const geoReport = (brandId: string, days = 7, req?: RequestOptions) =>
+export const geoReport = (brandId: string, days: GeoDays = 7, req?: RequestOptions) =>
   getJson<GeoReport>(`/api/geo/brands/${brandId}/report?days=${days}`, req);
+
+/** At most 200 answers, newest first. `total` counts every match in the span,
+ *  so it can be larger than `answers.length`. */
+export interface GeoAnswersPage {
+  answers: GeoAnswer[];
+  total: number;
+  /** Both optional per the deploy-skew law. */
+  days?: number;
+  coverage?: GeoCoverage;
+}
 
 export const geoAnswers = (
   brandId: string,
-  opts: { prompt_id?: string; engine?: string; days?: number } = {},
+  opts: { prompt_id?: string; engine?: string; days?: GeoDays } = {},
   req?: RequestOptions,
 ) => {
   const p = new URLSearchParams();
@@ -4815,7 +4974,7 @@ export const geoAnswers = (
   if (opts.engine) p.set("engine", opts.engine);
   if (opts.days) p.set("days", String(opts.days));
   const qs = p.toString();
-  return getJson<{ answers: GeoAnswer[]; total: number }>(
+  return getJson<GeoAnswersPage>(
     `/api/geo/brands/${brandId}/answers${qs ? `?${qs}` : ""}`,
     req,
   );
@@ -4894,9 +5053,11 @@ export interface GeoComparison {
   n_answers: number;
   n_measured: number;
   tracked_competitors: number;
+  /** Optional per the deploy-skew law. */
+  coverage?: GeoCoverage;
 }
 
-export const geoComparison = (brandId: string, days = 7, req?: RequestOptions) =>
+export const geoComparison = (brandId: string, days: GeoDays = 7, req?: RequestOptions) =>
   getJson<GeoComparison>(`/api/geo/brands/${brandId}/comparison?days=${days}`, req);
 
 /** What a re-read of stored answers changed. Zero engine calls: nothing is
@@ -4913,17 +5074,23 @@ export interface GeoRescanResult {
   text_cap: number;
 }
 
-export const geoRescan = (brandId: string, days = 7) =>
+export const geoRescan = (brandId: string, days: GeoDays = 7) =>
   postJson<GeoRescanResult>(`/api/geo/brands/${brandId}/rescan`, { days });
 
 /* ------------- GEO score history (a10 performance dashboard) ------------- */
 
-/** One completed sweep. `score` is null when nothing in it was measurable —
- *  an empty sweep scores nothing, it does not score zero. */
+/** One measured day. `score` is null when nothing in it was measurable —
+ *  an empty sweep scores nothing, it does not score zero.
+ *
+ *  `source: "unfinished"` is a day that holds answers but never banked a point
+ *  (the check was cut short, or measured fewer than `min_point_answers`). It
+ *  is computed on read from that day's own answers, never stored, and always
+ *  `partial` — draw it as provisional, never as a settled score. */
 export interface GeoHistoryPoint {
   date: string;              // YYYYMMDD
+  /** when the engines answered — not when the request ran */
   at: string;
-  source: "sweep" | "backfill";
+  source: "sweep" | "backfill" | "unfinished";
   score: number | null;
   components: Record<string, number>;
   /** renormalised over the components that COULD be measured, so the bars add
@@ -5004,7 +5171,12 @@ export interface GeoRunLogEntry {
 
 export interface GeoHistory {
   brand_id: string;
+  /** the clamped N, or for `all` its first point to today (0 = nothing) */
   days: number;
+  /** Optional per the deploy-skew law. */
+  span?: "all" | "days";
+  /** how many of `points` are `source: "unfinished"`. Optional, as above. */
+  n_unfinished?: number;
   points: GeoHistoryPoint[];
   /** BOTH optional per the deploy-skew law: a backend from before the rollup
    *  and run log existed simply does not send them. */
@@ -5024,8 +5196,13 @@ export interface GeoHistory {
   backfill_days: number;
 }
 
-export const geoHistory = (brandId: string, days = 90, req?: RequestOptions) =>
-  getJson<GeoHistory>(`/api/geo/brands/${brandId}/history?days=${days}`, req);
+/** `weeks` is how many weeks of `weekly` to roll up (the backend's default is
+ *  12, its ceiling 52); omitted, the backend decides. */
+export const geoHistory = (brandId: string, days: GeoDays = 90, req?: RequestOptions, weeks?: number) =>
+  getJson<GeoHistory>(
+    `/api/geo/brands/${brandId}/history?days=${days}${weeks ? `&weeks=${weeks}` : ""}`,
+    req,
+  );
 
 /* --------------------- GEO Action Plan (a10 strategy) -------------------- */
 

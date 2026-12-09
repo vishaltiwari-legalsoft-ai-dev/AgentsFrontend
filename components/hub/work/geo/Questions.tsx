@@ -638,7 +638,7 @@ export function GeoQuestions({ data, onToast }: { data: GeoData; onToast: ToastF
               {deleteConfirmWords(pickedIds.length, prompts.length)}
             </p>
             <p className="help" style={{ marginTop: 6, maxWidth: "72ch" }}>
-              {deleteAftermathWords(data.days)}
+              {deleteAftermathWords(data.span)}
             </p>
             <div className="inline" style={{ marginTop: 12 }}>
               <button

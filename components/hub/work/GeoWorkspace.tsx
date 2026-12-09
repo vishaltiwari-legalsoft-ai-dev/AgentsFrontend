@@ -22,17 +22,17 @@
  *     draws them.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   geoBrands, geoComparison, geoConfig, geoPollStatus, geoReport,
-  type GeoBrandRow, type GeoComparison, type GeoEngineSpec, type GeoGlobalConfig,
+  type GeoBrandRow, type GeoComparison, type GeoCoverage, type GeoEngineSpec, type GeoGlobalConfig,
   type GeoPollStatus, type GeoReport,
 } from "@/lib/api";
 import { loadPending, useLoadSession, type Load } from "@/lib/load";
 import { statusOf } from "@/components/console/geo/provenance";
 import { useHeadline, useHub, useWorkNav, type WorkSection } from "../context";
-import { initials } from "../model";
-import { Oops, Wait } from "../ui";
+import { Cap as cap, initials } from "../model";
+import { Facet, Oops, Wait } from "../ui";
 import { workspaceBySlug } from "../workspaces";
 import { GeoBrands } from "./geo/Brands";
 import { GeoOverview } from "./geo/Overview";
@@ -46,12 +46,16 @@ import { GeoOptimizer } from "./geo/Optimizer";
 import { GeoFaq } from "./geo/Faq";
 import { namesFrom, type NameSet } from "./geo/highlight";
 import { ENGINE_IDS, isLive } from "./geo/parts";
-
-/** The window every figure on these panels is read over. One number, shared, so
- *  a headline can never disagree with the table under it. */
-export const GEO_DAYS = 30;
+import {
+  GEO_DEFAULT_SPAN, GEO_SPANS, askSpan, lastCheckedWords, spanReading, windowHeadline,
+  type GeoSpan,
+} from "./geo/span";
 
 const SECTIONS = workspaceBySlug("geo")!.sections;
+
+/** The sections whose figures are read over the window, and so carry the
+ *  range choice. Brands, the FAQ, the plan and the page check are not. */
+const WINDOW_SECTIONS = new Set(["overview", "trend", "questions", "answers", "sources", "competitors"]);
 
 export interface GeoData {
   brandId: string;
@@ -68,7 +72,21 @@ export interface GeoData {
    *  the backend scored. Falls back to the bare brand name while the
    *  comparison is still loading. */
   names: NameSet;
+  /** The range the figures on screen were read for — the one every follow-up
+   *  read (answers, history, rescan) must ask for too, so a list opened from a
+   *  headline covers the same answers the headline counted. */
+  span: GeoSpan;
+  /** The MEASURED span in calendar days (`report.days`). */
   days: number;
+  /** Which days the figures cover; null from a backend that predates it. Every
+   *  sentence about the window reads this through `windowPhrase`. */
+  coverage: GeoCoverage | null;
+  /** `undefined` from a backend that predates the field — see
+   *  `lastCheckedWords`. */
+  lastCheckedAt: string | null | undefined;
+  /** Change the range. One press from an empty 30-day window to all time is
+   *  the way out of "this brand looks empty". */
+  onSpan: (span: GeoSpan) => void;
   reload: () => void;
 }
 
@@ -76,12 +94,22 @@ export function GeoWorkspace({ subject, section }: { subject: string; section: s
   const { openWork, toast, revision } = useHub();
   const session = useLoadSession();
 
+  // The whole history by default: a brand last checked weeks ago must open on
+  // what that check found, not on an empty month.
+  const [span, setSpan] = useState<GeoSpan>(GEO_DEFAULT_SPAN);
   const [brands, setBrands] = useState<Load<GeoBrandRow[]>>(loadPending);
   const [cfg, setCfg] = useState<Load<GeoGlobalConfig>>(loadPending);
-  const [report, setReport] = useState<Load<GeoReport>>(loadPending);
-  const [cmp, setCmp] = useState<Load<GeoComparison>>(loadPending);
+  // Kept with the span it answered, so a switch of range can show the old
+  // figures — labelled by their own coverage — while the new ones are read.
+  const [report, setReport] = useState<Load<{ span: GeoSpan; report: GeoReport }>>(loadPending);
+  const [cmpRead, setCmpRead] = useState<Load<{ span: GeoSpan; cmp: GeoComparison }>>(loadPending);
   const [poll, setPoll] = useState<Load<GeoPollStatus>>(loadPending);
   const [beat, setBeat] = useState(0);
+  /** The range the report on screen answers. A re-read of that same range may
+   *  keep the figures up through a failure; a read of a NEW range may not — its
+   *  failure has to be said, or the screen would sit on "Reading…" for ever. */
+  const shownSpan = useRef<GeoSpan | null>(null);
+  shownSpan.current = report.data?.span ?? null;
 
   useEffect(() => {
     void session.run("geo-brands", (s) => geoBrands({ signal: s }).then((r) => r.brands), setBrands,
@@ -98,15 +126,41 @@ export function GeoWorkspace({ subject, section }: { subject: string; section: s
 
   useEffect(() => {
     if (!brandId) return;
-    void session.run("geo-report", (s) => geoReport(brandId, GEO_DAYS, { signal: s }), setReport,
-      "The check could not be read.", { keepStale: true });
-    void session.run("geo-cmp", (s) => geoComparison(brandId, GEO_DAYS, { signal: s }), setCmp,
-      "The competitor scoring could not be read.", { keepStale: true });
+    const keepStale = shownSpan.current === null || shownSpan.current === span;
+    void session.run(
+      "geo-report",
+      (s) => askSpan(span, (d) => geoReport(brandId, d, { signal: s })).then((r) => ({ span, report: r })),
+      setReport, "The check could not be read.", { keepStale },
+    );
+    void session.run(
+      "geo-cmp",
+      (s) => askSpan(span, (d) => geoComparison(brandId, d, { signal: s })).then((c) => ({ span, cmp: c })),
+      setCmpRead, "The competitor scoring could not be read.", { keepStale },
+    );
+  }, [session, brandId, span, revision, beat]);
+
+  // The schedule does not depend on the range, so a range switch does not
+  // re-read it.
+  useEffect(() => {
+    if (!brandId) return;
     void session.run("geo-poll", (s) => geoPollStatus(brandId, { signal: s }), setPoll,
       "The schedule could not be read.", { keepStale: true });
   }, [session, brandId, revision, beat]);
 
   const reload = useCallback(() => setBeat((b) => b + 1), []);
+
+  // The comparison every section reads is the one for the range the report on
+  // screen answers. Until that one lands it is "loading", never the previous
+  // range's rows beside this range's headline.
+  const dataSpan = report.data?.span ?? null;
+  const cmp = useMemo<Load<GeoComparison>>(() => {
+    if (cmpRead.data && cmpRead.data.span === dataSpan) {
+      return { phase: cmpRead.phase, data: cmpRead.data.cmp, error: cmpRead.error };
+    }
+    return cmpRead.phase === "failed"
+      ? { phase: "failed", data: null, error: cmpRead.error }
+      : { phase: "loading", data: null, error: null };
+  }, [cmpRead, dataSpan]);
 
   const specs = useMemo(() => cfg.data?.engine_specs || {}, [cfg.data]);
 
@@ -128,13 +182,15 @@ export function GeoWorkspace({ subject, section }: { subject: string; section: s
 
   const current = SECTIONS.some((s) => s.id === section) ? section : SECTIONS[0].id;
 
+  const shown = report.data?.report ?? null;
+
   // Counts on the rail come from the report, so they are absent until it lands
   // rather than showing a zero that means "not read yet".
-  const rollup = report.data?.prompt_rollup;
+  const rollup = shown?.prompt_rollup;
   const counts: Record<string, number | null> = {
     questions: rollup ? rollup.length : null,
-    answers: report.data ? report.data.blended.n_answers : null,
-    sources: report.data ? report.data.source_gap.length : null,
+    answers: shown ? shown.blended.n_answers : null,
+    sources: shown ? shown.source_gap.length : null,
     competitors: cmp.data ? cmp.data.tracked_competitors : null,
     // The one count that does not wait on the report: the brand list is what
     // this section is about, and it has already landed by the time a rail is
@@ -154,13 +210,21 @@ export function GeoWorkspace({ subject, section }: { subject: string; section: s
     onSection: (id) => openWork("geo", brandId, id),
   } : null);
 
-  // The line that never leaves says the one thing that decides what every
-  // figure underneath means: how many engines are the real product.
+  // The line that never leaves says the two things that decide what every
+  // figure underneath means: which days they cover, and how many engines are
+  // the real product. The window is the one the server measured, read off the
+  // report on screen — never the range that was asked for.
   const live = ENGINE_IDS.filter((id) => isLive(status[id])).length;
   const proxied = ENGINE_IDS.filter((id) => status[id]?.mode === "proxy").length;
+  const checked = lastCheckedWords(shown?.last_checked_at ?? brand?.last_checked_at);
   const sub = brand
-    ? `${brand.name} · last ${GEO_DAYS} days · ${live} engine${live === 1 ? "" : "s"} live`
-      + (proxied ? `, ${proxied} on ${proxied === 1 ? "a similar model" : "similar models"}` : "")
+    ? [
+        brand.name,
+        shown ? windowHeadline({ days: shown.days, coverage: shown.coverage }) : null,
+        checked ? checked.charAt(0).toLowerCase() + checked.slice(1) : null,
+        `${live} engine${live === 1 ? "" : "s"} live`
+          + (proxied ? `, ${proxied} on ${proxied === 1 ? "a similar model" : "similar models"}` : ""),
+      ].filter(Boolean).join(" · ")
     : "no brand set up yet";
   useHeadline(sub, SECTIONS.find((s) => s.id === current)?.label);
 
@@ -189,31 +253,53 @@ export function GeoWorkspace({ subject, section }: { subject: string; section: s
   // this empty / why did that fail", so it is drawn before the guards that
   // would otherwise replace it with the failure it is there to explain.
   if (current === "faq") {
-    return <div className="geo"><GeoFaq brandName={brand.name} days={GEO_DAYS} /></div>;
+    return <div className="geo"><GeoFaq brandName={brand.name} span={span} /></div>;
   }
 
+  // The figures below answer a different range until the new read lands.
+  const otherRange = report.data !== null && report.data.span !== span;
+  const choice = WINDOW_SECTIONS.has(current) ? (
+    <SpanChoice span={span} onSpan={setSpan} reading={otherRange && report.phase !== "failed"} />
+  ) : null;
+
   if (report.phase === "loading" && !report.data) {
-    return <div className="geo"><Wait what={`Reading the last ${GEO_DAYS} days for ${brand.name}`} rows={6} /></div>;
+    return <div className="geo">{choice}<Wait what={`Reading ${spanReading(span)} for ${brand.name}`} rows={6} /></div>;
   }
-  if (report.phase === "failed" && !report.data) {
-    return <div className="geo"><Oops what="The check could not be read." error={report.error || ""} onRetry={reload} /></div>;
+  if (report.phase === "failed" && (!report.data || otherRange)) {
+    // A new range that could not be read is said, not papered over with the
+    // previous range's figures. The choice above is still there to go back.
+    return (
+      <div className="geo">
+        {choice}
+        <Oops
+          what={otherRange ? `${cap(spanReading(span))} could not be read.` : "The check could not be read."}
+          error={report.error || ""}
+          onRetry={reload}
+        />
+      </div>
+    );
   }
-  if (!report.data) return null;
+  if (!report.data || !shown) return null;
 
   const data: GeoData = {
     brandId,
     brandName: brand.name,
-    report: report.data,
+    report: shown,
     status,
     comparison: cmp.data,
     specs,
     names,
-    days: GEO_DAYS,
+    span: report.data.span,
+    days: shown.days,
+    coverage: shown.coverage ?? null,
+    lastCheckedAt: shown.last_checked_at !== undefined ? shown.last_checked_at : brand.last_checked_at,
+    onSpan: setSpan,
     reload,
   };
 
   return (
     <div className="geo">
+      {choice}
       {current === "overview" && <GeoOverview data={data} poll={poll.data} onGo={(s) => openWork("geo", brandId, s)} onToast={toast} />}
       {current === "trend" && <GeoTrend data={data} />}
       {current === "questions" && <GeoQuestions data={data} onToast={toast} />}
@@ -222,6 +308,19 @@ export function GeoWorkspace({ subject, section }: { subject: string; section: s
       {current === "competitors" && <GeoCompetitors data={data} cmp={cmp} onToast={toast} />}
       {current === "plan" && <GeoPlan data={data} onToast={toast} />}
       {current === "optimizer" && <GeoOptimizer data={data} onToast={toast} />}
+    </div>
+  );
+}
+
+/** All time, 90 days or 30 days — one choice, shared by every window section,
+ *  so a headline can never disagree with the table under it. */
+function SpanChoice({ span, onSpan, reading }: { span: GeoSpan; onSpan: (s: GeoSpan) => void; reading: boolean }) {
+  return (
+    <div className="facets" role="group" aria-label="Range" aria-busy={reading} style={{ alignItems: "center" }}>
+      {GEO_SPANS.map((s) => (
+        <Facet key={String(s.id)} on={span === s.id} label={s.label} onClick={() => onSpan(s.id)} />
+      ))}
+      {reading && <span className="help" role="status" style={{ margin: 0 }}>Reading {spanReading(span)}…</span>}
     </div>
   );
 }

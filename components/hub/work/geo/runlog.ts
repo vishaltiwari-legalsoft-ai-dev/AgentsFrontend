@@ -64,6 +64,43 @@ export function mergeRunLedger<P extends PointLike, R extends RunLike>(
   return rows.sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
 }
 
+/* ------------------------------------------------------ provisional points -- */
+
+/** What a history point needs for its provisional marking. */
+export interface MarkablePoint {
+  source?: string;
+  partial?: boolean;
+  n_measured?: number;
+}
+
+/** The tag a point carries in the ledger and the readout, or null for a
+ *  settled one.
+ *
+ *  `unfinished` is a day that holds answers but never banked a point — the
+ *  check was cut short, or measured too few answers to bank. The server derives
+ *  it on read from that day's own answers; nothing is filled in. It is drawn
+ *  hollow and named for what it is, never as a settled score. `thin` is a
+ *  banked point measured on far fewer answers than the rest of the series. */
+export function pointTag(p: MarkablePoint): string | null {
+  if (p.source === "unfinished") {
+    const k = p.n_measured;
+    return Number.isFinite(k) && k !== undefined
+      ? `unfinished check · ${k.toLocaleString("en-US")} answer${k === 1 ? "" : "s"}`
+      : "unfinished check";
+  }
+  if (p.partial) return "thin";
+  return null;
+}
+
+/** The sentence a trend headline adds when its newest point is provisional —
+ *  so "up to 31%" is never stated as settled off a check that did not finish. */
+export function currentCaveat(p: MarkablePoint | null | undefined): string | null {
+  if (!p) return null;
+  if (p.source === "unfinished") return "The latest point is an unfinished check, so it is provisional.";
+  if (p.partial) return "The latest check ran thin, so treat it as provisional.";
+  return null;
+}
+
 /* ------------------------------------------------------------- formatting -- */
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

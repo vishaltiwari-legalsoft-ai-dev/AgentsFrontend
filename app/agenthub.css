@@ -3216,6 +3216,9 @@ textarea { resize: vertical; line-height: 1.55; }
 .geo .plot .dot { stroke-width: 1.4; }
 .geo .plot .dot--named { fill: var(--surface-2); stroke: var(--fg); }
 .geo .plot .dot--linked { fill: var(--mark); stroke: var(--fg); }
+/* An unfinished check: on the line, because it is a real reading, but hollow and
+   dashed so it never passes for a settled point. */
+.geo .plot .dot--unfinished { fill: var(--bg); stroke: var(--fg-2); stroke-dasharray: 2 1.6; }
 
 .geo .plot .cut { stroke: var(--fg-2); stroke-width: 1; stroke-dasharray: 4 4; }
 .geo .plot .cutlabel { fill: var(--fg-2); font-size: 10px; font-family: var(--font); font-stretch: 80%; font-weight: 650; }

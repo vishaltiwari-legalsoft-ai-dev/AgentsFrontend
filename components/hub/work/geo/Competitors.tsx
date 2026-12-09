@@ -32,6 +32,7 @@ import { n, word } from "../../model";
 import { useHub, type ToastFn } from "../../context";
 import type { GeoData } from "../GeoWorkspace";
 import { ENGINE_IDS, engineName, isLive, rate } from "./parts";
+import { askSpan } from "./span";
 
 export function GeoCompetitors({
   data, cmp, onToast,
@@ -110,7 +111,9 @@ export function GeoCompetitors({
       setCfg({ phase: "ready", data: saved.competitors, error: null });
       setName("");
       setDomain("");
-      const result = await geoRescan(data.brandId, data.days);
+      // The rescan covers the range on screen, so a rival added today is scored
+      // on every stored answer the figures here were counted from.
+      const result = await askSpan(data.span, (d) => geoRescan(data.brandId, d));
       onToast(
         result.answers_updated
           ? `${clean} tracked — found in ${n(result.answers_updated)} stored answers, with no new engine calls.`

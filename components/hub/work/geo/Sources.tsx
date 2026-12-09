@@ -12,9 +12,10 @@
  */
 
 import { PageHead, RuleHead, Blank } from "../../ui";
-import { n, word } from "../../model";
+import { Cap, n, word } from "../../model";
 import type { GeoData } from "../GeoWorkspace";
 import { sampleQuestions } from "./answerBands";
+import { windowPhrase } from "./span";
 
 export function GeoSources({ data, onGo }: { data: GeoData; onGo: (section: string) => void }) {
   const { report } = data;
@@ -72,8 +73,8 @@ export function GeoSources({ data, onGo }: { data: GeoData; onGo: (section: stri
               }
             />
             {gap.length === 0 ? (
-              <Blank title="You’re cited wherever it matters this week">
-                In the last {data.days} days, every page the engines relied on appeared in an answer
+              <Blank title="You’re cited wherever it matters">
+                {Cap(windowPhrase(data))}, every page the engines relied on appeared in an answer
                 that also named you. There is no page carrying the answer without you in it.
               </Blank>
             ) : (

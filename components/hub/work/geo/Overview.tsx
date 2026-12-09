@@ -36,6 +36,7 @@ import {
   newCheckToken, pollDecision, pollStoppedByUser, POLL_BATCH_SIZE,
   type PollLoopState, type PollStop, type PollStopKind,
 } from "./pollLoop";
+import { askSpan, emptyWindowWords, windowPhrase } from "./span";
 
 export function GeoOverview({
   data, poll, onGo, onToast,
@@ -45,14 +46,21 @@ export function GeoOverview({
   onGo: (section: string) => void;
   onToast: ToastFn;
 }) {
-  const { report, status, comparison, specs, brandName, days } = data;
+  const { report, status, comparison, specs, brandName } = data;
   const blended = report.blended;
   const rollup = report.prompt_rollup || [];
+  // Every sentence about the window reads what the server measured.
+  const phrase = windowPhrase(data);
 
   const measured = blended.n_measured ?? blended.n_answers;
   const namedRate = blended.mention.rate;
   const named = namedRate === null ? null : Math.round(namedRate * measured);
   const gaps = rollup.filter((r) => r.self_rate === 0).length;
+  // A window with nothing measured says when the brand WAS last checked, and
+  // offers the whole history when that check sits before a shorter window.
+  const empty = named === null
+    ? emptyWindowWords({ days: data.days, coverage: data.coverage, lastCheckedAt: data.lastCheckedAt })
+    : null;
 
   const rows: LedgerRow[] = rollup.map((r) => ({
     id: r.prompt_id,
@@ -78,20 +86,33 @@ export function GeoOverview({
     <>
       <PageHead
         statement={
-          named === null
-            ? <>Nothing has been measured in the last {days} days.</>
+          empty
+            ? <>{empty.statement}</>
             : <>
-                Engines named you in <b>{n(named)} of {n(measured)}</b> answers.
+                Engines named you in <b>{n(named ?? 0)} of {n(measured)}</b> answers.
                 {gaps > 0 ? <> On <u>{word(gaps)} question{gaps === 1 ? "" : "s"}</u> they never said your name.</> : <> Every question got your name at least once.</>}
               </>
         }
         lede={
           <>
             Your {n(rollup.length)} buyer question{rollup.length === 1 ? "" : "s"} go to five AI
-            engines and we store what each one wrote back. This is everything stored in the last{" "}
-            {days} days for {brandName}. {line.text}
+            engines and we store what each one wrote back. This is everything stored for{" "}
+            {brandName} {phrase}. {line.text}
           </>
         }
+        note={empty?.hint ? (
+          <p className="help" style={{ marginTop: 8 }}>
+            {empty.hint}
+            {empty.offerAll && data.span !== "all" && (
+              <>
+                {" "}
+                <button type="button" className="btn btn--quiet btn--sm" onClick={() => data.onSpan("all")}>
+                  Show all time
+                </button>
+              </>
+            )}
+          </p>
+        ) : undefined}
       />
 
       {check.run && (
@@ -184,7 +205,11 @@ export function GeoOverview({
         </div>
         <p className="help" style={{ marginTop: 14 }}>
           {report.n_sweeps === 0 && (
-            <>No check has run in the last {n(report.days)} days, so nothing above has moved. </>
+            <>
+              {data.coverage?.span === "all"
+                ? "No check has run yet, so nothing above has been measured. "
+                : `No check has run in the last ${n(report.days)} days, so nothing above has moved. `}
+            </>
           )}
           The counts differ on purpose, and each card says how many answers that engine was asked
           for over this window and why. The chat engines are read more than once per question,
@@ -513,12 +538,12 @@ function PromptAnswers({ data, promptId }: { data: GeoData; promptId: string }) 
   useEffect(() => {
     void session.run(
       `geo-answers-${promptId}`,
-      (s) => geoAnswers(data.brandId, { prompt_id: promptId, days: data.days }, { signal: s })
+      (s) => askSpan(data.span, (d) => geoAnswers(data.brandId, { prompt_id: promptId, days: d }, { signal: s }))
         .then((r) => r.answers),
       setAnswers,
       "Those answers could not be read.",
     );
-  }, [session, data.brandId, data.days, promptId]);
+  }, [session, data.brandId, data.span, promptId]);
 
   const names = data.names;
 
@@ -529,7 +554,7 @@ function PromptAnswers({ data, promptId }: { data: GeoData; promptId: string }) 
   if (!answers.data?.length) {
     return (
       <p className="calm" style={{ margin: "8px 0 0" }}>
-        Nothing is stored for this question in the last {data.days} days.
+        Nothing is stored for this question {windowPhrase(data)}.
       </p>
     );
   }

@@ -23,6 +23,12 @@
  *  - **A thin check says so.** The backend flags a point measured on far fewer
  *    answers than the rest of the series. It is real, it is drawn, and it is
  *    marked — dropping it would hide a sweep that half-finished.
+ *  - **An unfinished check is provisional.** A day that holds answers but never
+ *    banked a point (the check was cut short) arrives as `source:
+ *    "unfinished"`, computed by the server from that day's own answers. It is
+ *    drawn hollow and named, and a headline never states it as settled.
+ *
+ *  The series covers the workspace's range — the whole history by default.
  */
 
 import { useEffect, useMemo, useState } from "react";
@@ -40,6 +46,7 @@ import { n } from "../../model";
 import type { GeoData } from "../GeoWorkspace";
 import { ENGINE_IDS, ENGINE_SHORT, engineName, isLive, modeWords, rate } from "./parts";
 import {
+  currentCaveat,
   deltaLabel,
   deltaTone,
   durationLabel,
@@ -47,18 +54,16 @@ import {
   mergeRunLedger,
   outcomeLabel,
   planLabel,
+  pointTag,
   timeLabel,
   triggerLabel,
   weekLabel,
   weeklyHeadline,
   type LedgerPair,
 } from "./runlog";
+import { askSpan, weeksFor } from "./span";
 
 const PLOT = { w: 940, h: 348, pad: { l: 40, r: 176, t: 26, b: 40 } };
-
-/** How far back the history reads. Longer than the report window on purpose:
- *  the report answers "where are we", this answers "which way is it going". */
-const HISTORY_DAYS = 180;
 
 interface Row {
   point: GeoHistoryPoint;
@@ -83,12 +88,12 @@ export function GeoTrend({ data }: { data: GeoData }) {
   useEffect(() => {
     void session.run(
       "geo-history",
-      (s) => geoHistory(data.brandId, HISTORY_DAYS, { signal: s }),
+      (s) => askSpan(data.span, (d) => geoHistory(data.brandId, d, { signal: s }, weeksFor(data.span))),
       setHist,
       "The history could not be read.",
       { keepStale: true },
     );
-  }, [session, data.brandId]);
+  }, [session, data.brandId, data.span]);
 
   const rows = useMemo<Row[]>(() => {
     const pts = hist.data?.points || [];
@@ -131,11 +136,27 @@ export function GeoTrend({ data }: { data: GeoData }) {
   const skipped = (hist.data?.points.length || 0) - rows.length;
 
   if (rows.length < 2) {
+    // Over a narrower range the true answer is about the range, not the brand:
+    // older checks may well exist, and the way to them is one press away.
+    const narrow = data.span !== "all";
+    const span = narrow ? `in the last ${data.span} days` : "";
     return (
       <>
         <PageHead
-          statement={rows.length === 0 ? <>Nothing has been measured yet.</> : <>One check so far.</>}
+          statement={
+            rows.length === 0
+              ? <>{narrow ? `Nothing was measured ${span}.` : "Nothing has been measured yet."}</>
+              : <>{narrow ? `One check ${span}.` : "One check so far."}</>
+          }
           lede="A trend needs two checks to be a trend. The chart appears once there is a second one to compare against."
+          note={narrow ? (
+            <p className="help" style={{ marginTop: 8 }}>
+              All time reads every check this brand has had.{" "}
+              <button type="button" className="btn btn--quiet btn--sm" onClick={() => data.onSpan("all")}>
+                Show all time
+              </button>
+            </p>
+          ) : undefined}
         />
         <Blank title={rows.length === 0 ? "No checks stored" : "Only one check stored"}>
           Checks run on a schedule, and you can start one from the Overview. Each one puts your
@@ -176,6 +197,8 @@ export function GeoTrend({ data }: { data: GeoData }) {
   const labelY = (a: number, b: number) => y((a + b) / 2) + 4;
 
   const nowBare = now.nLinked === null ? null : now.nNamed - now.nLinked;
+  const caveat = currentCaveat(now.point);
+  const unfinished = rows.filter((r) => r.point.source === "unfinished").length;
   const nowAbsent = now.answers - now.nNamed;
 
   const cursor = at === null ? len - 1 : Math.max(0, Math.min(len - 1, at));
@@ -192,18 +215,22 @@ export function GeoTrend({ data }: { data: GeoData }) {
     <>
       <PageHead
         statement={
-          now.named > first.named
-            ? <>Your naming rate is <b>up from {first.named}% to {now.named}%</b> since {first.label}.</>
-            : now.named < first.named
-              ? <>Your naming rate is <b>down from {first.named}% to {now.named}%</b> since {first.label}.</>
-              : <>Your naming rate is <b>flat at {now.named}%</b> since {first.label}.</>
+          <>
+            {now.named > first.named
+              ? <>Your naming rate is <b>up from {first.named}% to {now.named}%</b> since {first.label}.</>
+              : now.named < first.named
+                ? <>Your naming rate is <b>down from {first.named}% to {now.named}%</b> since {first.label}.</>
+                : <>Your naming rate is <b>flat at {now.named}%</b> since {first.label}.</>}
+            {caveat ? <> {caveat}</> : null}
+          </>
         }
         lede={
           <>
-            {n(len)} checks since {first.label}, each a pass of your buyer questions through the
-            engines. The chart splits every stored answer into the three states it can be in, as a
-            share — the question set grows, so counts would show a rise that was really more
-            questions.
+            {n(len)} checks since {first.label}
+            {unfinished > 0 ? ` (${n(unfinished)} of them unfinished)` : ""}, each a pass of your
+            buyer questions through the engines. The chart splits every stored answer into the three
+            states it can be in, as a share — the question set grows, so counts would show a rise
+            that was really more questions.
           </>
         }
       />
@@ -297,7 +324,10 @@ export function GeoTrend({ data }: { data: GeoData }) {
               {named.map((v, i) => (
                 <circle
                   key={`n${i}`}
-                  className="dot dot--named"
+                  // An unfinished check is drawn hollow: on the line, because
+                  // it is a real reading of real answers, but plainly not a
+                  // settled point.
+                  className={`dot dot--named${rows[i].point.source === "unfinished" ? " dot--unfinished" : ""}`}
                   cx={x(i)}
                   cy={y(v)}
                   r={rows[i].point.partial ? 3.6 : 2.6}
@@ -333,7 +363,13 @@ export function GeoTrend({ data }: { data: GeoData }) {
                   ? `${n(read.nLinked)} linked · ${n(read.nNamed - read.nLinked)} named only · ${n(read.answers - read.nNamed)} absent`
                   : `${n(read.nNamed)} named · ${n(read.answers - read.nNamed)} absent`}
               </span>
-              {read.point.partial && <span className="readout__warn">Measured on far fewer answers than the rest — real, but thin.</span>}
+              {read.point.source === "unfinished" ? (
+                <span className="readout__warn">
+                  {pointTag(read.point)} — the check stopped before it finished, so this reading is provisional.
+                </span>
+              ) : read.point.partial && (
+                <span className="readout__warn">Measured on far fewer answers than the rest — real, but thin.</span>
+              )}
             </div>
           </div>
         </div>
@@ -344,6 +380,14 @@ export function GeoTrend({ data }: { data: GeoData }) {
             citation rate &mdash; that rate is measured over answers carrying citations at all, a
             smaller population, so subtracting one from the other gives a number that can go
             negative. Checks from here on carry the split.
+          </p>
+        )}
+        {unfinished > 0 && (
+          <p className="help" style={{ marginTop: 14 }}>
+            Hollow points are unfinished checks: the check was cut short, or stored too few answers
+            to bank a score, so the server worked the share out from that day&rsquo;s stored answers.
+            They are real readings, and provisional ones. A day with no usable answer has no point at
+            all &mdash; nothing is filled in.
           </p>
         )}
         {skipped > 0 && (
@@ -546,7 +590,7 @@ function CheckLedger({ pairs }: { pairs: LedgerPair<GeoHistoryPoint, GeoRunLogEn
             <tr key={row.key}>
               <td>
                 {when(row)}
-                {point?.partial && <span className="tag" style={{ marginLeft: 8 }}>thin</span>}
+                {point && pointTag(point) && <span className="tag" style={{ marginLeft: 8 }}>{pointTag(point)}</span>}
                 {point?.source === "backfill" && <span className="tag" style={{ marginLeft: 8 }}>backfilled</span>}
               </td>
               <td>{run ? durationLabel(run.duration_s) : "\u2014"}</td>
