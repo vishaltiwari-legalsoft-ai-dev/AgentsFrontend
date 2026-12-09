@@ -5734,10 +5734,17 @@ export const inboxTabsExamples = (key: string, req?: RequestOptions) =>
  * Every wire shape of the chat lives in this one block, and every field is
  * read through `readChatTurn` / `readChatHistory` / `readChatLimits` in
  * `components/hub/work/inbox.ts`, so a renamed field is a change here and
- * there, nowhere else. Where `api-contract.md` and `decisions.md` disagree on
- * a field, decisions.md wins (the `scope` block, `ticket.ref`, the reports
- * route). Every field is optional because this page deploys ahead of the
- * backend: a missing one is read as "nothing to say", never as a value. */
+ * there, nowhere else. The shapes are the backend's as built (f8043cf,
+ * `app/routers/inbox.py` + `pipeline.chat_*`). Every field is still optional
+ * because this page can deploy ahead of the backend: a missing one is read
+ * as "nothing to say", never as a value.
+ *
+ * Refusals are `{code, message}` at the top level (the two caps add
+ * `resets_at`): 403 `off` · 409 `not_connected` `no_sheet` `sheet_layout`
+ * `busy` · 422 `empty` `too_long` (over 1000 characters, after trimming) ·
+ * 429 `daily_cap` `ticket_cap` · 502 `ticket_not_saved` · 503 `model_paused`
+ * `sheet_unreachable` `model_failed` `offline` · 500 `internal`. FastAPI's own
+ * 422 (`detail` array) carries no code and is read as a generic failure. */
 
 /** `chat` in the status payload. */
 export interface InboxChatSwitch {
@@ -5748,7 +5755,7 @@ export interface InboxChatSwitch {
 
 /** One email an answer stood on. `url` is built by the server (with
  *  `authuser` set to her connected address); the panel never builds one.
- *  `link` is the contract's earlier name for the same field. */
+ *  `link` carries the same link. The sender is `from`. */
 export interface InboxChatCitation {
   n?: number | null;
   message_id?: string | null;
@@ -5779,9 +5786,9 @@ export interface InboxChatTicket {
 }
 
 export interface InboxChatAnswer {
-  /** P1: answer | not_found | clarify | out_of_scope | ticket_offer, and
-   *  report for a problem she sent. Anything else is drawn as plain text with
-   *  its citations. */
+  /** P1: answer | not_found | clarify | out_of_scope | ticket_offer. Anything
+   *  else is drawn as plain text with its citations. `text` carries `[n]`
+   *  markers that match `citations[].n`. */
   kind?: string | null;
   text?: string | null;
   citations?: InboxChatCitation[] | null;
@@ -5791,8 +5798,9 @@ export interface InboxChatAnswer {
   scope?: InboxChatScope | null;
 }
 
-/** One exchange: her words and what came back. A problem report is a turn
- *  too, marked `kind: "report"` on the turn or on its answer. */
+/** One exchange: her words (`question.text`) and what came back. A question
+ *  is `kind: "question"` with an `answer` and `ticket: null`; a problem
+ *  report is `kind: "report"` with `answer: null` and its `ticket` here. */
 export interface InboxChatTurn {
   id?: string | null;
   client_id?: string | null;

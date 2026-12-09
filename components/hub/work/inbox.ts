@@ -1528,7 +1528,7 @@ export const CHAT_FAIL_MODEL =
   "Not answered — the AI service isn't responding right now. Nothing here is a partial answer. Try again in a few minutes.";
 export const CHAT_FAIL_SERVER = "Not answered — the server didn't respond. Nothing here is a partial answer.";
 export const CHAT_FAIL_TIMEOUT = "Not answered — it took too long. Nothing here is a partial answer.";
-/* The next four answer contract codes the UX spec has no line for. */
+/* The lines below answer backend codes (f8043cf) the UX spec has no line for. */
 export const CHAT_FAIL_SHEET =
   "Not answered — your sheet couldn't be read just now. Nothing here is a partial answer. Try again in a few minutes.";
 export const CHAT_FAIL_BUSY = "Not answered — your last question is still being answered. Try again in a moment.";
@@ -1536,6 +1536,11 @@ export const CHAT_FAIL_SETUP =
   "Not answered — the agent can't read your mail or sheet right now. The top of this page says what to fix.";
 export const CHAT_FAIL_LONG =
   `Not answered — it's longer than ${n(CHAT_MAX_CHARS)} characters. Shorten it and ask again.`;
+/** 422 `empty`: the server found nothing once the spaces were trimmed. */
+export const CHAT_FAIL_EMPTY = "Not answered — there was no question in it. Type one and ask again.";
+/** 500 `internal`: the server answered, with a failure of its own. */
+export const CHAT_INTERNAL = "something went wrong on our side";
+export const CHAT_FAIL_INTERNAL = `Not answered — ${CHAT_INTERNAL}. Nothing here is a partial answer. Try again.`;
 export const CHAT_PAUSED = "Answers are paused while the AI service is away. Reporting a problem still works.";
 export const CHAT_OFF_TOAST = "Asking was switched off for your account, so that question wasn't answered.";
 export const CHAT_REPORT_LABEL = "What's wrong?";
@@ -1661,7 +1666,7 @@ function readCite(v: unknown, i: number): ChatCite | null {
   const date = strOf(o.date);
   return {
     n: at !== null && at >= 1 ? Math.floor(at) : i + 1,
-    // `url` per decisions.md §4; `link` is api-contract.md's name for it.
+    // The server sends `url` and `link` as the same server-built link; `link` only backs up a missing `url`.
     url: httpsOnly(o.url) ?? httpsOnly(o.link),
     from: cleanTabText(strOf(o.from)),
     title: cleanTabText(strOf(o.title)),
@@ -1684,9 +1689,10 @@ function readScope(v: unknown): ChatScope | null {
 }
 
 /** One turn off the wire, or `null` when it is not one (no id, no words, or
- *  a question with no answer, which the server never stores). A report is a
- *  turn whose own `kind`, or its answer's, is `"report"`; its reference is
- *  read from the answer's `ticket` or the turn's. */
+ *  a question with no answer, which the server never stores). A report is
+ *  `kind: "report"` with `answer: null` and its `ticket` on the turn
+ *  (backend f8043cf); an answer whose own `kind` is `"report"`, or a ticket
+ *  on the answer, is still read the same way. */
 export function readChatTurn(raw: unknown, restored = false): ChatExchange | null {
   const o = obj(raw);
   if (!o) return null;
@@ -1949,6 +1955,10 @@ export function chatAskFailure(e: unknown): ChatAskFailure {
       return askFail(CHAT_FAIL_SETUP, true);
     case "too_long":
       return askFail(CHAT_FAIL_LONG);
+    case "empty":
+      return askFail(CHAT_FAIL_EMPTY);
+    case "internal":
+      return askFail(CHAT_FAIL_INTERNAL);
     default: {
       const said = codedSentence(e);
       return askFail(said ? `Not answered — ${trimStop(said)}. Nothing here is a partial answer.` : CHAT_FAIL_SERVER);
@@ -1960,6 +1970,7 @@ export const chatReportFail = (reason: string): string =>
   `Not sent — ${trimStop(reason) || CHAT_NO_ANSWER}. Your message is still here; send it again.`;
 export const CHAT_REPORT_OFF =
   "Not sent — reporting was switched off for your account. Your message is still here.";
+export const CHAT_REPORT_EMPTY = "Not sent — there was nothing in it. Type what's wrong, then send it.";
 
 export type ChatReportFailure = { kind: "fail"; text: string } | { kind: "limit" };
 
@@ -1975,14 +1986,21 @@ export function chatReportFailure(e: unknown): ChatReportFailure {
       return { kind: "fail", text: CHAT_REPORT_OFF };
     case "too_long":
       return { kind: "fail", text: chatReportFail(`it's longer than ${n(CHAT_MAX_CHARS)} characters`) };
+    case "busy":
+      return { kind: "fail", text: chatReportFail("your last report is still being sent") };
+    case "empty":
+      return { kind: "fail", text: CHAT_REPORT_EMPTY };
+    case "internal":
+      return { kind: "fail", text: chatReportFail(CHAT_INTERNAL) };
     default:
       return { kind: "fail", text: chatReportFail(codedSentence(e)) };
   }
 }
 
-/** The clear dialog's own error line. */
+/** The clear dialog's own error line. (A 403 `off` never reaches it: the
+ *  band goes instead.) */
 export const chatClearFail = (e: unknown): string =>
-  `Nothing was cleared — ${trimStop(codedSentence(e)) || CHAT_NO_ANSWER}.`;
+  `Nothing was cleared — ${apiCode(e) === "internal" ? CHAT_INTERNAL : trimStop(codedSentence(e)) || CHAT_NO_ANSWER}.`;
 
 /* ---------------------------------------------------- the answer text -- */
 

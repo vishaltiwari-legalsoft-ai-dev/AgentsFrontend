@@ -3,8 +3,9 @@ import { describe, expect, it } from "vitest";
 import type { InboxProfile, InboxStatus, InboxTab, InboxTabs } from "@/lib/api";
 import { ApiError, RequestTimeoutError } from "../../../lib/api";
 import {
-  CHAT_CLIENT_TIMEOUT_MS, CHAT_FAIL_BUSY, CHAT_FAIL_LONG, CHAT_FAIL_MODEL, CHAT_FAIL_SERVER, CHAT_FAIL_SETUP,
-  CHAT_FAIL_SHEET, CHAT_FAIL_TIMEOUT, CHAT_LIVE_READING, CHAT_MAX_CHARS, CHAT_PAUSED, CHAT_REPORT_HELP, CHAT_REPORT_OFF,
+  CHAT_CLIENT_TIMEOUT_MS, CHAT_FAIL_BUSY, CHAT_FAIL_EMPTY, CHAT_FAIL_INTERNAL, CHAT_FAIL_LONG, CHAT_FAIL_MODEL,
+  CHAT_FAIL_SERVER, CHAT_FAIL_SETUP, CHAT_FAIL_SHEET, CHAT_FAIL_TIMEOUT, CHAT_LIVE_READING, CHAT_MAX_CHARS, CHAT_PAUSED,
+  CHAT_REPORT_EMPTY, CHAT_REPORT_HELP, CHAT_REPORT_OFF,
   CHAT_SENT_BODY, CHAT_STARTERS, CHAT_STORY, CHAT_TITLE, NO_CHAT_LIMITS,
   asksLeft, chatAskFailure, chatAskedAsOf, chatAsOf, chatBlocks, chatCap, chatCharsLeft, chatCitesResolved,
   chatClearBody, chatClearFail, chatCut, chatEarlier, chatFrom, chatLang, chatLeft, chatLimit, chatLimitsFull,
@@ -1859,6 +1860,8 @@ describe("chat: replay by client id", () => {
     const ids = Array.from({ length: 50 }, newClientId);
     expect(new Set(ids).size).toBe(50);
     for (const id of ids) expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    // The backend's own rule for `client_id` (ChatTextIn): 8–64 of [A-Za-z0-9_-].
+    for (const id of ids) expect(id).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
   });
 
   it("makes a UUID without randomUUID too (an insecure context)", () => {
@@ -1949,6 +1952,14 @@ describe("chat: a failed question, by code", () => {
       .toBe("Not answered — Inside detail. Nothing here is a partial answer.");
     expect(text(coded(400, { code: "new_thing" }))).toBe(CHAT_FAIL_SERVER);
   });
+
+  it("gives the backend's `empty` and `internal` their own lines, never quoting its sentence", () => {
+    expect(text(coded(422, { code: "empty", message: "Type something first." }))).toBe(CHAT_FAIL_EMPTY);
+    expect(text(coded(500, { code: "internal", message: "Something went wrong on our side (logged). Please try again." })))
+      .toBe(CHAT_FAIL_INTERNAL);
+    expect(CHAT_FAIL_INTERNAL).toBe("Not answered — something went wrong on our side. Nothing here is a partial answer. Try again.");
+    expect(chatAskFailure(coded(500, { code: "internal" }))).toMatchObject({ setup: false });
+  });
 });
 
 describe("chat: a failed report, by code", () => {
@@ -1980,6 +1991,95 @@ describe("chat: a failed report, by code", () => {
   it("says what failed when clearing did not happen", () => {
     expect(chatClearFail(new TypeError("Failed to fetch"))).toBe("Nothing was cleared — the server didn't respond.");
     expect(chatClearFail(coded(503, { code: "x", message: "Try in a minute." }))).toBe("Nothing was cleared — Try in a minute.");
+  });
+
+  it("gives the backend's report codes their own lines: a report in flight, an empty one, an internal failure", () => {
+    expect(text(coded(409, { code: "busy", message: "Your previous report is still being sent. Wait for it, then try again." })))
+      .toBe("Not sent — your last report is still being sent. Your message is still here; send it again.");
+    expect(text(coded(422, { code: "empty", message: "Type something first." }))).toBe(CHAT_REPORT_EMPTY);
+    expect(text(coded(500, { code: "internal", message: "Something went wrong on our side (logged). Please try again." })))
+      .toBe("Not sent — something went wrong on our side. Your message is still here; send it again.");
+    expect(chatReportFailure(coded(429, { code: "ticket_cap", message: "x", resets_at: "2026-12-09T18:30:00+00:00" })))
+      .toEqual({ kind: "limit" });
+  });
+
+  it("reads FastAPI's own 422 (a `detail` array, no code) as a generic failure, for reports and clearing", () => {
+    const schema = new ApiError("Request failed", 422, { detail: [{ loc: ["body", "client_id"], msg: "x" }] });
+    expect(text(schema)).toBe("Not sent — the server didn't respond. Your message is still here; send it again.");
+    expect(chatClearFail(schema)).toBe("Nothing was cleared — the server didn't respond.");
+    expect(chatClearFail(coded(500, { code: "internal", message: "Something went wrong on our side (logged). Please try again." })))
+      .toBe("Nothing was cleared — something went wrong on our side.");
+  });
+});
+
+describe("chat: the backend's own shapes (f8043cf)", () => {
+  const link = MAIL("18c2");
+  const question = {
+    id: "c_3fa9c01b2e", client_id: CID, at: "2026-12-09T10:11:00+00:00", kind: "question",
+    question: { text: "Invoice wale mail ka kya hua?" },
+    answer: {
+      kind: "answer", text: "Priya ne November ka invoice bheja tha. [1]", proposals: [], ticket: null,
+      citations: [{ n: 1, message_id: "18c2", url: link, link, title: "Invoice #4471", from: "Priya Sharma", date: "2026-12-03", source: "inbox" }],
+      scope: { as_of: "2026-12-09T10:05:00+00:00", rows_searched: 400, rows_since: "2026-12-06", open_seen: 0, open_total: 0, backfill_running: false },
+    },
+    ticket: null,
+  };
+  const report = {
+    id: "c_9b1d2e3f4a", client_id: "8f0c2d1e-2222-4222-8222-222222222222", at: "2026-12-09T10:12:00+00:00", kind: "report",
+    question: { text: "Upcoming mein done cheezein dikh rahi hain" }, answer: null,
+    ticket: { ref: "A12-7F3K2Q", filed_at: "2026-12-09T10:12:00+00:00" },
+  };
+  const limits = { used: 3, cap: 30, resets_at: "2026-12-09T18:30:00+00:00" };
+  const readLimits = { used: 3, cap: 30, resetsAt: Date.parse(limits.resets_at), full: false };
+
+  it("reads a question turn: her words, the answer, the one server-built link, the sender from `from`", () => {
+    const t = readChatTurn(question)!;
+    expect(t).toMatchObject({ key: CID, id: "c_3fa9c01b2e", kind: "question", text: "Invoice wale mail ka kya hua?", ref: null });
+    expect(t.at).toBe(Date.parse(question.at));
+    expect(t.answer).toMatchObject({ kind: "answer", text: "Priya ne November ka invoice bheja tha. [1]" });
+    expect(t.answer!.cites).toEqual([{ n: 1, url: link, from: "Priya Sharma", title: "Invoice #4471", date: "2026-12-03" }]);
+  });
+
+  it("says nothing about open conversations when the Worktree is not the agent's (open_seen 0)", () => {
+    expect(chatScopeLine(readChatTurn(question)!.answer!.scope, CNOW)).toBe("Searched your newest 400 emails (since Dec 6).");
+  });
+
+  it("reads a report turn: no answer, the reference from the turn's own ticket", () => {
+    expect(readChatTurn(report)).toMatchObject({
+      key: report.client_id, id: "c_9b1d2e3f4a", kind: "report", answer: null, ref: "A12-7F3K2Q", text: report.question.text,
+    });
+  });
+
+  it("reads history: turns oldest first, the day's count, the reports left", () => {
+    const h = readChatHistory({ state: "on", turns: [question, report], limits, tickets_left: 4 });
+    expect(h.turns.map((t) => t.kind)).toEqual(["question", "report"]);
+    expect(h.turns.every((t) => t.restored)).toBe(true);
+    expect(h.limits).toEqual(readLimits);
+    expect(h.ticketsLeft).toBe(4);
+  });
+
+  it("reads a sent question the same whether or not it was a replay", () => {
+    for (const replayed of [false, true]) {
+      const s = readChatSent({ turn: question, limits, replayed });
+      expect(s.turn).toMatchObject({ key: CID, kind: "question", restored: false });
+      expect(s.limits).toEqual(readLimits);
+    }
+  });
+
+  it("reads a filed report: the server's reference and reports left, and none left says the numberless limit", () => {
+    const r = readChatReported({ turn: report, tickets_left: 0, replayed: false }, "her typed words", "local-id");
+    expect(r.receipt).toMatchObject({ key: report.client_id, kind: "report", answer: null, ref: "A12-7F3K2Q", text: report.question.text });
+    expect(r.ticketsLeft).toBe(0);
+    expect(chatReportLimit(null)).not.toMatch(/\d/);
+  });
+
+  it("reads a clear: no turns, the day's count kept, the reports left untouched", () => {
+    expect(readChatHistory({ turns: [], limits })).toEqual({ turns: [], limits: readLimits, ticketsLeft: null });
+  });
+
+  it("holds the textarea to the server's 1000 characters", () => {
+    expect(CHAT_MAX_CHARS).toBe(1000);
+    expect(readFileSync(new URL("./InboxChat.tsx", import.meta.url), "utf8")).toContain("maxLength={CHAT_MAX_CHARS}");
   });
 });
 
