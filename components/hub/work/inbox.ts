@@ -1502,13 +1502,13 @@ export const CHAT_STORY =
   "Answers come from your own mail and sheet, with a link to every email used. The agent can't change your sheet yet.";
 export const CHAT_READING =
   "Still reading your last 90 days, so answers may miss older mail until that finishes.";
-/** Content, not chrome: two in Hinglish and one in English, so they show she
- *  can write the way she talks. Each is sent exactly as if typed. */
+/** Each is sent exactly as if typed. The band's own words are English only
+ *  (owner, 2026-12-10); an answer still follows the language she asks in. */
 export const CHAT_STARTERS: readonly string[] = [
-  "Aaj kya karna chahiye?", "Is hafte kaun se kaam overdue hain?", "Who is waiting on a reply from me?",
+  "What should I do today?", "What's waiting on my reply?", "Which deadlines are overdue?",
 ];
 export const CHAT_INPUT_LABEL = "Your question";
-export const CHAT_PLACEHOLDER = "Ask in English, Hindi or Hinglish";
+export const CHAT_PLACEHOLDER = "Ask about your mail";
 export const CHAT_ASK = "Ask";
 export const CHAT_ASK_BUSY = "Reading…";
 export const CHAT_REPORT_OPEN = "Report a problem";
@@ -1544,7 +1544,7 @@ export const CHAT_FAIL_INTERNAL = `Not answered — ${CHAT_INTERNAL}. Nothing he
 export const CHAT_PAUSED = "Answers are paused while the AI service is away. Reporting a problem still works.";
 export const CHAT_OFF_TOAST = "Asking was switched off for your account, so that question wasn't answered.";
 export const CHAT_REPORT_LABEL = "What's wrong?";
-export const CHAT_REPORT_PLACEHOLDER = "e.g. Upcoming mein done cheezein dikh rahi hain";
+export const CHAT_REPORT_PLACEHOLDER = "e.g. Upcoming still shows things I've already done";
 export const CHAT_REPORT_HELP =
   "The team that runs Inbox Triage gets this, with your email address. The agent can't change your sheet yet, so a person looks at it.";
 export const CHAT_REPORT_SEND = "Send to the team";

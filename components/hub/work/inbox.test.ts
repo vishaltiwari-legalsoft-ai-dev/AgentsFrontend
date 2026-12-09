@@ -5,7 +5,7 @@ import { ApiError, RequestTimeoutError } from "../../../lib/api";
 import {
   CHAT_CLIENT_TIMEOUT_MS, CHAT_FAIL_BUSY, CHAT_FAIL_EMPTY, CHAT_FAIL_INTERNAL, CHAT_FAIL_LONG, CHAT_FAIL_MODEL,
   CHAT_FAIL_SERVER, CHAT_FAIL_SETUP, CHAT_FAIL_SHEET, CHAT_FAIL_TIMEOUT, CHAT_LIVE_READING, CHAT_MAX_CHARS, CHAT_PAUSED,
-  CHAT_READ_CAP, CHAT_REPORT_EMPTY, CHAT_REPORT_HELP, CHAT_REPORT_OFF,
+  CHAT_PLACEHOLDER, CHAT_READ_CAP, CHAT_REPORT_EMPTY, CHAT_REPORT_HELP, CHAT_REPORT_OFF, CHAT_REPORT_PLACEHOLDER,
   CHAT_SENT_BODY, CHAT_STARTERS, CHAT_STORY, CHAT_TITLE, NO_CHAT_LIMITS,
   asksLeft, chatAskFailure, chatAskedAsOf, chatAsOf, chatBlocks, chatCap, chatCharsLeft, chatCitesResolved,
   chatClearBody, chatClearFail, chatCut, chatEarlier, chatFrom, chatLang, chatLeft, chatLimit, chatLimitLine, chatLimitsFull,
@@ -24,6 +24,7 @@ import {
   tickRow, trimStop,
   type Suggestion, type TabForm, type TabItem, type WorkTabsBand,
 } from "./inbox";
+import * as inboxModule from "./inbox";
 
 /* Every sentence on the workspace follows from the status payload, so these
  * pin the reading of it: which state a payload lands in, what the header and
@@ -2287,7 +2288,9 @@ describe("chat: the words", () => {
   it("are the spec's", () => {
     expect(CHAT_TITLE).toBe("Ask about your mail");
     expect(CHAT_STORY).toBe("Answers come from your own mail and sheet, with a link to every email used. The agent can't change your sheet yet.");
-    expect(CHAT_STARTERS).toEqual(["Aaj kya karna chahiye?", "Is hafte kaun se kaam overdue hain?", "Who is waiting on a reply from me?"]);
+    expect(CHAT_STARTERS).toEqual(["What should I do today?", "What's waiting on my reply?", "Which deadlines are overdue?"]);
+    expect(CHAT_PLACEHOLDER).toBe("Ask about your mail");
+    expect(CHAT_REPORT_PLACEHOLDER).toBe("e.g. Upcoming still shows things I've already done");
     expect(CHAT_PAUSED).toBe("Answers are paused while the AI service is away. Reporting a problem still works.");
     expect(CHAT_REPORT_HELP).toBe("The team that runs Inbox Triage gets this, with your email address. The agent can't change your sheet yet, so a person looks at it.");
     expect(CHAT_SENT_BODY).toBe("Nothing in your sheet has changed — the agent can't edit it yet. A person on the team looks at this next.");
@@ -2296,6 +2299,19 @@ describe("chat: the words", () => {
   it("never tell her something was fixed, submitted or logged", () => {
     const all = [CHAT_STORY, CHAT_PAUSED, CHAT_REPORT_HELP, CHAT_SENT_BODY, CHAT_FAIL_MODEL, CHAT_FAIL_SETUP].join(" ").toLowerCase();
     for (const word of ["fixed", "submitted", "logged"]) expect(all).not.toContain(word);
+  });
+
+  it("are English only: no Devanagari or Hinglish in the starters, the placeholders or any of the band's own lines", () => {
+    // Owner, 2026-12-10: the team reads English. Her answers still follow her language.
+    const notEnglish = /[ऀ-ॿ]|\b(kya|karna|chahiye|hai|hain|mein|aaj|nahi|kaun)\b/i;
+    for (const s of [...CHAT_STARTERS, CHAT_PLACEHOLDER, CHAT_REPORT_PLACEHOLDER]) expect(s).not.toMatch(notEnglish);
+    expect(CHAT_PLACEHOLDER).not.toMatch(/english|hindi|hinglish/i);
+    const lines = Object.entries(inboxModule).filter(([k, v]) => k.startsWith("CHAT_") && typeof v === "string");
+    expect(lines.length).toBeGreaterThan(40);
+    for (const [, v] of lines) expect(v).not.toMatch(notEnglish);
+    const src = readFileSync(new URL("./InboxChat.tsx", import.meta.url), "utf8");
+    expect(src).not.toMatch(/[ऀ-ॿ]/);
+    expect(src).not.toMatch(/\b(kya|karna|chahiye)\b/i);
   });
 });
 
