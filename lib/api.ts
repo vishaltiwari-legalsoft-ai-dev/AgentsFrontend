@@ -5719,6 +5719,14 @@ export interface InboxStatus {
   sheet_breaker?: InboxSheetBreaker | null;
   model_breaker?: InboxModelBreaker | null;
   deferred?: InboxDeferred | null;
+  /** The work-tabs question (a12 v2, S5). Both optional and read with a
+   *  default everywhere: a backend from before them sends neither key, and
+   *  then the Work tabs band is not drawn at all. */
+  profile?: InboxProfile | null;
+  tabs?: InboxTabs | null;
+  /** "Ask about your mail" (a12 chat P1). Optional and read with a default:
+   *  absent, `null`, or any state but `"on"` means the band is not drawn. */
+  chat?: InboxChatSwitch | null;
   /** The first pass over the last 90 days. `total` is null until it is known;
    *  `state` is null for an account that has never connected Gmail (the
    *  backend has no backfill document to read a state from yet). */
@@ -5774,3 +5782,260 @@ export interface InboxDisconnectResult extends InboxStatus {
  *  its reference. */
 export const inboxDisconnect = () =>
   postJson<InboxDisconnectResult>("/api/inbox/disconnect", {});
+
+/* ---------- Inbox Triage work tabs (a12 v2, S5 contract as shipped) ------- */
+
+/** Where the agent's own reading of the last 90 days stands.
+ *
+ *  - `off` — not on for this account: no `tabs` key, every route 404s, and
+ *    the band says nothing.
+ *  - `waiting` — the first read of the mail is still running.
+ *  - `requested` — suggestions are being worked out now (a run is due).
+ *  - `ready` — `tabs` below are the suggestions.
+ *  - `not_enough` — `reason_code` says whether there was too little mail or
+ *    no groups distinct enough; the two are never said the same way.
+ *  - `unavailable` — an honest failure; "Try again" asks once more. */
+export type InboxProfileState =
+  | "off" | "waiting" | "requested" | "ready" | "not_enough" | "unavailable";
+
+export type InboxProfileReason =
+  | "few_conversations" | "no_clear_groups" | "model_paused" | "no_time" | "bad_answer" | "error";
+
+/** One kind of work the agent proposes as a tab. Its sample subjects are not
+ *  here: they are other people's words and come only from
+ *  `inboxTabsExamples`, on request. */
+export interface InboxProfileSuggestion {
+  key: string;
+  name: string;
+  about: string;
+  conversations: number;
+}
+
+export interface InboxProfile {
+  state: InboxProfileState;
+  reason_code?: InboxProfileReason | null;
+  /** The server's own sentence, only while `unavailable` (never mail text). */
+  reason?: string | null;
+  /** `days` is days with mail; `span_days` how far back was read (null for a
+   *  record from before it). */
+  seen?: { conversations: number; days: number; span_days?: number | null } | null;
+  /** The "not enough" thresholds, never hard-coded on this side. */
+  need?: { conversations: number; days: number } | null;
+  at?: string | null;
+  /** Only while `ready`. */
+  tabs?: InboxProfileSuggestion[] | null;
+  /** "Suggest again" calls left today (UTC day); null while `off`. */
+  suggest_left?: number | null;
+}
+
+/** A work tab's life. `being_made` until the agent's next read makes it in
+ *  the sheet; `filling` until its first fill; `ours` once it is kept up to
+ *  date; `off` when she left it out of her list (it stays in her sheet);
+ *  `deleted` when she deleted it in Sheets; `claimed` when a tab of hers
+ *  already had that title; `failed` when the agent could not make it (it
+ *  keeps trying). */
+export type InboxTabState =
+  | "being_made" | "filling" | "ours" | "deleted" | "claimed" | "failed" | "off";
+
+export interface InboxTab {
+  id: string;
+  name: string;
+  about?: string | null;
+  source?: "suggested" | "own";
+  state: InboxTabState;
+  open?: number | null;
+  your_move?: number | null;
+  /** The suggestion it came from; null for her own. */
+  key?: string | null;
+  /** Its sheet tab id, only while `filling` or `ours`. */
+  gid?: number | null;
+  /** When it was first saved. */
+  created_at?: string | null;
+  /** When its state last changed: dates "Taking longer than usual". */
+  state_at?: string | null;
+}
+
+/** Absent from the status payload unless work tabs are on for the caller. */
+export interface InboxTabs {
+  items: InboxTab[];
+  answered_at?: string | null;
+  dismissed_at?: string | null;
+  /** Set by a reconnect when she has tabs: the question is asked again. */
+  reconnected_at?: string | null;
+  max_tabs?: number;
+  reserved?: string[];
+  /** The fixed tabs that exist or will exist for her (may be [] or one). */
+  fixed?: string[] | null;
+  /** Her list's version: sent back on every PUT (0 before she has tabs). */
+  version?: number;
+  /** Not sent yet; read with a default for when it is. */
+  routing?: { done: number; total: number } | null;
+}
+
+/** One tab she wants ON. `id` = an existing tab (a rename keeps its sheet
+ *  tab; an off, deleted or failed one comes back). `key` = a suggestion she
+ *  kept. Neither = a new tab of her own. `about: null` keeps the stored
+ *  description; a string replaces it. */
+export interface InboxTabChoice {
+  id: string | null;
+  key: string | null;
+  name: string;
+  about: string | null;
+}
+
+/** The full list she wants, with `version` as the list was loaded. Anything
+ *  she had and left out turns off, never deleted from her sheet. 200
+ *  `{tabs}`; 422 `{errors: [{index, field, code, message}]}`; 409 `{code:
+ *  "stale"}` when her list moved since (reload and start again); 400 without
+ *  `version`. Nothing is made in the sheet by this call. */
+export const inboxTabsSave = (version: number, items: InboxTabChoice[]) =>
+  putJson<{ tabs: InboxTabs }>("/api/inbox/tabs", { version, items });
+
+/** "Suggest again" / "Try again". 202 with the new profile state; at most 3 a
+ *  day, then 429 `{code: "limit"}`. */
+export const inboxTabsSuggest = () =>
+  postJson<{ profile?: Partial<InboxProfile> | null }>("/api/inbox/tabs/suggest", {});
+
+/** "Not now", stored on the server so the sheet's pointer can go away. */
+export const inboxTabsDismiss = () =>
+  postJson<{ tabs: InboxTabs }>("/api/inbox/tabs/dismiss", {});
+
+/** At most three subject lines for one suggestion, cut by the server. Asked
+ *  for only when "Show examples" is pressed, and kept only in memory. */
+export const inboxTabsExamples = (key: string, req?: RequestOptions) =>
+  getJson<{ key: string; subjects: string[] }>(
+    `/api/inbox/tabs/examples?key=${encodeURIComponent(key)}`, req);
+
+/* ------------- Inbox Triage chat (a12 chat P1: "Ask about your mail") ------
+ *
+ * Every wire shape of the chat lives in this one block, and every field is
+ * read through `readChatTurn` / `readChatHistory` / `readChatLimits` in
+ * `components/hub/work/inbox.ts`, so a renamed field is a change here and
+ * there, nowhere else. The shapes are the backend's as built (f8043cf,
+ * `app/routers/inbox.py` + `pipeline.chat_*`). Every field is still optional
+ * because this page can deploy ahead of the backend: a missing one is read
+ * as "nothing to say", never as a value.
+ *
+ * Refusals are `{code, message}` at the top level (the two caps add
+ * `resets_at`): 403 `off` · 409 `not_connected` `no_sheet` `sheet_layout`
+ * `busy` · 422 `empty` `too_long` (over 1000 characters, after trimming) ·
+ * 429 `daily_cap` `ticket_cap` · 502 `ticket_not_saved` · 503 `model_paused`
+ * `sheet_unreachable` `model_failed` `offline` · 500 `internal`. FastAPI's own
+ * 422 (`detail` array) carries no code and is read as a generic failure. */
+
+/** `chat` in the status payload. */
+export interface InboxChatSwitch {
+  state?: "off" | "on" | string | null;
+  /** Questions a day. The chat routes' own `limits.cap` wins once loaded. */
+  cap?: number | null;
+}
+
+/** One email an answer stood on. `url` is built by the server (with
+ *  `authuser` set to her connected address); the panel never builds one.
+ *  `link` carries the same link. The sender is `from`. */
+export interface InboxChatCitation {
+  n?: number | null;
+  message_id?: string | null;
+  url?: string | null;
+  link?: string | null;
+  title?: string | null;
+  from?: string | null;
+  /** `YYYY-MM-DD`. */
+  date?: string | null;
+  source?: string | null;
+}
+
+/** What the answer actually searched (decisions.md §5). */
+export interface InboxChatScope {
+  /** The last successful read of her mail the answer used. */
+  as_of?: string | null;
+  rows_searched?: number | null;
+  rows_since?: string | null;
+  open_seen?: number | null;
+  open_total?: number | null;
+  backfill_running?: boolean | null;
+}
+
+export interface InboxChatTicket {
+  /** `A12-` and six characters, shown verbatim. */
+  ref?: string | null;
+  filed_at?: string | null;
+}
+
+export interface InboxChatAnswer {
+  /** P1: answer | not_found | clarify | out_of_scope | ticket_offer. Anything
+   *  else is drawn as plain text with its citations. `text` carries `[n]`
+   *  markers that match `citations[].n`. */
+  kind?: string | null;
+  text?: string | null;
+  citations?: InboxChatCitation[] | null;
+  /** Always [] in P1; reserved for P2. Not read. */
+  proposals?: unknown[] | null;
+  ticket?: InboxChatTicket | null;
+  scope?: InboxChatScope | null;
+}
+
+/** One exchange: her words (`question.text`) and what came back. A question
+ *  is `kind: "question"` with an `answer` and `ticket: null`; a problem
+ *  report is `kind: "report"` with `answer: null` and its `ticket` here. */
+export interface InboxChatTurn {
+  id?: string | null;
+  client_id?: string | null;
+  at?: string | null;
+  kind?: string | null;
+  question?: { text?: string | null } | null;
+  answer?: InboxChatAnswer | null;
+  ticket?: InboxChatTicket | null;
+}
+
+/** Her questions today. Resets at midnight Asia/Kolkata (`resets_at`). */
+export interface InboxChatLimits {
+  used?: number | null;
+  cap?: number | null;
+  resets_at?: string | null;
+}
+
+export interface InboxChatHistory {
+  state?: string | null;
+  turns?: InboxChatTurn[] | null;
+  limits?: InboxChatLimits | null;
+  tickets_left?: number | null;
+}
+
+export interface InboxChatSent {
+  turn?: InboxChatTurn | null;
+  limits?: InboxChatLimits | null;
+  /** True when `client_id` matched a stored turn: nothing new was counted. */
+  replayed?: boolean | null;
+}
+
+export interface InboxChatReported {
+  turn?: InboxChatTurn | null;
+  tickets_left?: number | null;
+  replayed?: boolean | null;
+}
+
+export interface InboxChatCleared {
+  turns?: InboxChatTurn[] | null;
+  limits?: InboxChatLimits | null;
+}
+
+/** Her history, oldest first. One Firestore read. 403 `{code: "off"}` when the
+ *  switch does not cover her. */
+export const inboxChatHistory = (req?: RequestOptions) =>
+  getJson<InboxChatHistory>("/api/inbox/chat?limit=20", req);
+
+/** One question, answered whole (never streamed). `clientId` is made once per
+ *  typed message and sent again on a retry, so a retry replays rather than
+ *  asks twice. Refusals are `{code, message}` at the top level. */
+export const inboxChatSend = (text: string, clientId: string, req?: RequestOptions) =>
+  postJson<InboxChatSent>("/api/inbox/chat/messages", { text, client_id: clientId }, req);
+
+/** A problem report to the team. No model call, so it works while asking is
+ *  paused or capped; idempotent on `clientId`. */
+export const inboxChatReport = (text: string, clientId: string, req?: RequestOptions) =>
+  postJson<InboxChatReported>("/api/inbox/chat/reports", { text, client_id: clientId }, req);
+
+/** Clears her turns. The day's count is kept; reports stay with the team. */
+export const inboxChatClear = (req?: RequestOptions) =>
+  deleteJson<InboxChatCleared>("/api/inbox/chat", req);

@@ -8,7 +8,7 @@
  *  worth explaining, and never unreachable.
  */
 
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { Ic } from "./Sprite";
 import { useArtifact } from "./useArtifact";
 import type { HubAgent } from "./model";
@@ -90,12 +90,25 @@ export function StateCell({ state }: { state: RunTileState }) {
 export { STATE_LABEL };
 
 /** A section's rule, its heading pair, and whatever sits at its right edge. */
-export function RuleHead({ title, note, aside }: { title: string; note?: ReactNode; aside?: ReactNode }) {
+/** `id` and `headRef` are for a band that labels itself by its heading and
+ *  sends focus back to it after acting; with either, the heading takes
+ *  programmatic focus (`tabIndex={-1}`) without joining the tab order. `more`
+ *  is anything under the note, inside the head. */
+export function RuleHead({ title, note, aside, id, headRef, more }: {
+  title: string;
+  note?: ReactNode;
+  aside?: ReactNode;
+  id?: string;
+  headRef?: Ref<HTMLHeadingElement>;
+  more?: ReactNode;
+}) {
+  const focusable = id !== undefined || headRef !== undefined;
   return (
     <div className="rule-head">
       <div>
-        <h2>{title}</h2>
+        <h2 id={id} ref={headRef} tabIndex={focusable ? -1 : undefined}>{title}</h2>
         {note && <p>{note}</p>}
+        {more}
       </div>
       {aside}
     </div>

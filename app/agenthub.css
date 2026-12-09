@@ -3465,6 +3465,114 @@ textarea { resize: vertical; line-height: 1.55; }
 .inbox .facts + a { font-size: 13px; font-weight: 650; }
 .inbox .danger { margin-bottom: var(--s5); }
 
+/* Work tabs (a12 v2): the agent proposes kinds of work as tabs in her sheet and she
+   confirms once, on this one band. `.trow` is a setting row's padding and rule on a
+   three-column grid — checkbox, the name with what it holds, the count — and a
+   two-column read-only form (`.is-read`) for the confirmed list. Nothing on this band
+   is red or amber: no state of it is an alarm and nothing is lost in any of them, so
+   even its errors are in ink, marked by weight, `aria-invalid` and a sentence. */
+/* The heading takes focus after a save; the ring hugs the word, not the column. */
+.inbox .tabs .rule-head h2 { width: fit-content; }
+.inbox .tabs .rule-head .hook__note { margin-top: 3px; max-width: 62ch; line-height: 1.45; }
+.inbox .tabs .rule-head .aside { display: inline-flex; gap: var(--s3); }
+.inbox .tabs .err { color: var(--fg); }
+.inbox .tabs > .err { width: fit-content; max-width: 76ch; }
+/* Disabled with a reason: it looks disabled but stays focusable, and its line says why. */
+.inbox .tabs .btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.inbox .tabs__say { margin: 0 0 var(--s2); max-width: 68ch; font-size: 13px; line-height: 1.55; color: var(--fg); }
+.inbox .tabs__say .st { margin-right: var(--s2); vertical-align: 1px; }
+.inbox .tabs__gap { margin-top: var(--s4); }
+.inbox .tabs__second { margin: 0 0 var(--s4); max-width: 68ch; font-size: 12px; line-height: 1.45; color: var(--fg-2); }
+.inbox .tabs__exfail { margin: 0 0 var(--s3); }
+.inbox .tabs__list { list-style: none; margin: 0 0 var(--s3); padding: 0; }
+.inbox .tabs .prio__from { max-width: 76ch; margin: var(--s2) 0 0; line-height: 1.45; }
+.inbox .tabs__add { margin-top: var(--s4); }
+.inbox .tabs__count { margin: var(--s4) 0 0; font-size: 12px; color: var(--fg-2); }
+.inbox .tabs__count:empty { margin: 0; }
+.inbox .tabs__count + .err { margin-top: var(--s2); }
+.inbox .tabs__acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: var(--s3); }
+.inbox .tabs__acts + .hook__note, .inbox .tabs__acts + .err { margin-top: var(--s2); }
+.inbox .tabs__declined { margin: 0; }
+
+.inbox .trow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--s3) var(--s4);
+  align-items: start;
+  padding: 13px 6px;
+  border-bottom: 1px solid var(--rule);
+}
+.inbox .trow.is-read { grid-template-columns: minmax(0, 1fr) auto; }
+.inbox .trow > input[type="checkbox"] { width: 15px; height: 15px; margin: 8px 0 0; accent-color: var(--fg); }
+.inbox .trow > input[type="checkbox"][aria-disabled="true"] { cursor: not-allowed; }
+.inbox .trow__b { min-width: 0; display: grid; gap: 4px; justify-items: start; }
+.inbox .trow__b > * { max-width: 100%; }
+.inbox .trow .inp { width: 100%; max-width: 320px; min-height: 32px; font-size: 13px; font-weight: 650; }
+.inbox .trow .inp.trow__desc { max-width: 76ch; font-size: 12px; font-weight: 400; }
+.inbox .trow .inp[aria-invalid="true"] { border-color: var(--fg); }
+.inbox .trow .err { margin: 0; }
+.inbox .trow b.trow__name, .inbox .trow a.trow__name { font-size: 13px; font-weight: 650; color: var(--fg); }
+.inbox .trow__about { display: block; font-size: 12px; line-height: 1.45; color: var(--fg-2); max-width: 76ch; }
+.inbox .trow__ex { display: block; width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--fg-3); }
+.inbox .trow__n {
+  display: grid; gap: 6px; justify-items: end;
+  padding-top: 8px;
+  font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--fg);
+  text-align: right; white-space: nowrap;
+}
+.inbox .trow.is-read .trow__n { padding-top: 1px; }
+.inbox .trow__n .aside--go { font-size: 11px; font-stretch: 84%; color: var(--fg-3); }
+.inbox .trow.is-off .inp,
+.inbox .trow.is-off .trow__name,
+.inbox .trow.is-off .trow__about,
+.inbox .trow.is-off .trow__n > span:first-child { color: var(--fg-3); }
+
+/* Ask about your mail (a12 chat P1): the MR Ask's `.qa` exchange in the panel's own
+   statement-then-lede grammar. The first block of an answer is the verdict, in full ink;
+   the rest is secondary ink; the emails it stood on sit under it as a quiet list. Nothing
+   here is an alarm, so nothing is red: errors are ink, marked by weight and a sentence.
+   No new colour, spacing or type value — every one below is already used elsewhere. */
+.inbox .mailask .rule-head h2 { width: fit-content; }
+.inbox .mailask .rule-head .hook__note { margin-top: 3px; max-width: 62ch; line-height: 1.45; }
+.inbox .mailask .rule-head .aside { display: inline-flex; gap: var(--s3); }
+.inbox .mailask .err { color: var(--fg); }
+.inbox .mailask .btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.inbox .mailask__starters { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 var(--s4); }
+.inbox .mailask__starters .chip { padding-left: 13px; }
+.inbox .mailask__histfail { margin: 0 0 var(--s4); }
+.inbox .mailask__earlier { margin: 0 0 var(--s4); }
+.inbox .mailask__earlier[open] > summary { margin-bottom: var(--s4); }
+.inbox .mailask__thread { list-style: none; margin: 0 0 var(--s5); padding: 0; display: grid; gap: var(--s5); }
+/* Quieter than the page statement; the MR Ask keeps its 17px. */
+.inbox .mailask .qa__q { font-size: 14px; font-weight: 650; }
+.inbox .mailask .mailask__verdict { color: var(--fg); }
+.inbox .mailask__list { margin: 0; padding-left: var(--s4); max-width: 72ch; font-size: 14px; line-height: 1.65; color: var(--fg-2); }
+.inbox .mailask .mailask__mark { margin: 0 2px; vertical-align: 1px; text-decoration: none; }
+.inbox .mailask a.mailask__mark:hover { color: var(--fg); border-color: var(--fg-2); }
+.inbox .mailask__lead, .inbox .mailask__foot { margin: 0; font-size: 11px; color: var(--fg-3); }
+/* `.inbox a` underlines every link; a stack of underlined email lines reads as noise, so
+   this list underlines on hover only. */
+.inbox .mailask__cites { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.inbox .mailask__cites li { font-size: 12px; color: var(--fg-2); }
+.inbox .mailask__cites a { color: inherit; text-decoration: none; }
+.inbox .mailask__cites a:hover { color: var(--fg); text-decoration: underline; }
+.inbox .mailask__n { margin-right: var(--s2); color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.inbox .mailask__sent { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s2); font-size: 12px; color: var(--fg); }
+.inbox .mailask__acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.inbox .mailask__fail .mailask__acts, .inbox .mailask__compose .mailask__acts { margin-top: var(--s2); }
+.inbox .mailask__label { display: block; margin-bottom: 5px; font-size: 12px; font-weight: 650; }
+.inbox .mailask__box { display: flex; align-items: flex-end; gap: var(--s2); }
+.inbox .mailask__box textarea { flex: 1; min-width: 0; max-width: 76ch; min-height: 36px; resize: none; }
+.inbox .mailask__compose .hook__note, .inbox .mailask__compose .err { max-width: 76ch; margin-top: var(--s2); }
+
 @media (max-width: 760px) {
   .inbox .ctl { justify-content: flex-start; }
+}
+@media (max-width: 720px) {
+  .inbox .trow { grid-template-columns: auto minmax(0, 1fr); }
+  .inbox .trow__n { grid-column: 2; justify-items: start; padding-top: 0; text-align: left; }
+  .inbox .trow.is-read { grid-template-columns: minmax(0, 1fr); }
+  .inbox .trow.is-read .trow__n { grid-column: 1; }
+  .inbox .mailask__box { flex-wrap: wrap; }
+  .inbox .mailask__box textarea { flex-basis: 100%; max-width: none; }
 }
