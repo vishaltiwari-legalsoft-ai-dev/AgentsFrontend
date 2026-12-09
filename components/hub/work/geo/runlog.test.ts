@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  currentCaveat,
   deltaLabel,
   deltaTone,
   durationLabel,
@@ -7,6 +8,7 @@ import {
   mergeRunLedger,
   outcomeLabel,
   planLabel,
+  pointTag,
   timeLabel,
   triggerLabel,
   weekLabel,
@@ -198,5 +200,46 @@ describe("weeklyHeadline", () => {
   it("says when this week has no measurable score, never 0", () => {
     expect(weeklyHeadline({ change: 4, direction: "up" }, null))
       .toBe("Up 4 points since the last check; this week has no measurable score yet.");
+  });
+});
+
+describe("pointTag — unfinished checks are marked partial, never settled", () => {
+  it("names an unfinished check and its answer count", () => {
+    expect(pointTag({ source: "unfinished", partial: true, n_measured: 24 })).toBe("unfinished check · 24 answers");
+    expect(pointTag({ source: "unfinished", partial: true, n_measured: 1 })).toBe("unfinished check · 1 answer");
+  });
+
+  it("still names it when the count is missing", () => {
+    expect(pointTag({ source: "unfinished", partial: true })).toBe("unfinished check");
+  });
+
+  it("an unfinished check outranks the thin tag it also carries", () => {
+    expect(pointTag({ source: "unfinished", partial: true, n_measured: 8 })).not.toBe("thin");
+  });
+
+  it("a banked thin point stays 'thin'", () => {
+    expect(pointTag({ source: "sweep", partial: true, n_measured: 12 })).toBe("thin");
+  });
+
+  it("a settled point carries no tag", () => {
+    expect(pointTag({ source: "sweep", partial: false, n_measured: 400 })).toBeNull();
+    expect(pointTag({ source: "backfill" })).toBeNull();
+  });
+});
+
+describe("currentCaveat", () => {
+  it("a headline over an unfinished latest point says it is provisional", () => {
+    expect(currentCaveat({ source: "unfinished", partial: true })).toBe(
+      "The latest point is an unfinished check, so it is provisional.",
+    );
+  });
+
+  it("a thin latest check is provisional too", () => {
+    expect(currentCaveat({ source: "sweep", partial: true })).toBe("The latest check ran thin, so treat it as provisional.");
+  });
+
+  it("a settled latest point needs no caveat", () => {
+    expect(currentCaveat({ source: "sweep", partial: false })).toBeNull();
+    expect(currentCaveat(null)).toBeNull();
   });
 });

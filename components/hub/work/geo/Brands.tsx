@@ -46,6 +46,7 @@ import {
   SHARED_LIST_NOTE, brandFormProblem, createdWords, duplicateHint, editorGate,
   questionsCell, removeConfirmWords, removedWords, restoredWords,
 } from "./edits";
+import { lastCheckedWords } from "./span";
 
 /** A brand this console just created, kept on screen after the toast has gone.
  *  It is the only place the next step is stated where the reader is standing. */
@@ -260,6 +261,9 @@ export function GeoBrands({
             {brands.map((row) => {
               const check = checkOf(row);
               const line = checkLine(check, now);
+              // When the engines last answered for it — a brand whose checks
+              // stopped weeks ago must say so, not read as never measured.
+              const checked = lastCheckedWords(row.last_checked_at, now);
               const busy = rowBusy === row.id;
               const confirming = confirmId === row.id;
               return (
@@ -268,7 +272,7 @@ export function GeoBrands({
                     <b>{row.name}</b>
                     <span>
                       {row.domain || "no domain on record"} · {questionsCell(row.prompts)} question
-                      {row.prompts === 1 ? "" : "s"} · {line.text}
+                      {row.prompts === 1 ? "" : "s"} · {checked ? `${checked} · ` : ""}{line.text}
                     </span>
                     {confirming && (
                       <span className="brow__ask">{removeConfirmWords(row.name)}</span>

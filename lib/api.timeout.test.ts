@@ -342,3 +342,72 @@ describe("preview mode is off unless a build asks for it", () => {
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/api/runs");
   });
 });
+
+/* The history routes' request shapes. A cursor is only valid for the list that
+ * minted it, so the same filters must ride along on every page; the team view
+ * is its own route; the GEO span goes out as `all` when the workspace shows the
+ * whole history. */
+describe("history request shapes", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function stubJson(body: unknown) {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    return () => String(fetchMock.mock.calls[0]?.[0]);
+  }
+
+  it("listRunsMore sends the cursor with the same filters", async () => {
+    const url = stubJson({ runs: [], next_cursor: null, page_scanned: 0, continuation: true });
+    const { listRunsMore } = await import("./api");
+    await listRunsMore({ limit: 100, agent: "a10", state: "failed", q: "nov" }, "WyIy");
+    expect(url()).toContain("/api/runs?");
+    expect(url()).toContain("limit=100");
+    expect(url()).toContain("agent=a10");
+    expect(url()).toContain("state=failed");
+    expect(url()).toContain("q=nov");
+    expect(url()).toContain("cursor=WyIy");
+  });
+
+  it("listTeamRuns asks the admin route, with no cursor on the first page", async () => {
+    const url = stubJson({ runs: [], next_cursor: null, page_scanned: 0, scope: "team", agent: "all" });
+    const { listTeamRuns } = await import("./api");
+    await listTeamRuns({ limit: 100, agent: "all" }, null);
+    expect(url()).toContain("/api/runs/team?limit=100");
+    expect(url()).not.toContain("cursor=");
+    expect(url()).not.toContain("agent=");
+  });
+
+  it("a coded refusal from the runs routes keeps its code for the screen to branch on", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(
+      JSON.stringify({ detail: "This view of the record is still being set up.", code: "runs_index_missing" }),
+      { status: 503, headers: { "Content-Type": "application/json" } },
+    )));
+    const { apiCode, apiStatus, listTeamRuns } = await import("./api");
+    const err = await listTeamRuns({ agent: "a10" }).catch((e: unknown) => e);
+    expect(apiStatus(err)).toBe(503);
+    expect(apiCode(err)).toBe("runs_index_missing");
+    expect((err as Error).message).toBe("This view of the record is still being set up.");
+  });
+
+  it("geoReport asks for the whole history as days=all", async () => {
+    const url = stubJson({});
+    const { geoReport } = await import("./api");
+    await geoReport("remote-attorneys", "all");
+    expect(url()).toContain("/api/geo/brands/remote-attorneys/report?days=all");
+  });
+
+  it("geoHistory carries the span and the weeks of roll-up", async () => {
+    const url = stubJson({});
+    const { geoHistory } = await import("./api");
+    await geoHistory("remote-attorneys", "all", undefined, 52);
+    expect(url()).toContain("/history?days=all&weeks=52");
+  });
+
+  it("seoHistory sends the window as from/to", async () => {
+    const url = stubJson({});
+    const { seoHistory } = await import("./api");
+    await seoHistory("legal-soft", { from: "2026-11-01", to: "2026-12-10" });
+    expect(url()).toContain("/api/seo-geo/history/legal-soft?from=2026-11-01&to=2026-12-10");
+  });
+});

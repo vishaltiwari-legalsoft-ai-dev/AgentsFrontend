@@ -17,6 +17,7 @@
 
 import type { ReactNode } from "react";
 import { PageHead, RuleHead } from "../../ui";
+import type { GeoSpan } from "./span";
 
 /** One question and its answer. Two to four sentences, plain words: an answer
  *  long enough to need skimming is one nobody reads. */
@@ -31,7 +32,7 @@ function Qa({ q, children }: { q: string; children: ReactNode }) {
   );
 }
 
-export function GeoFaq({ brandName, days }: { brandName: string; days: number }) {
+export function GeoFaq({ brandName, span }: { brandName: string; span: GeoSpan }) {
   return (
     <>
       <PageHead
@@ -55,8 +56,10 @@ export function GeoFaq({ brandName, days }: { brandName: string; days: number })
           We keep a list of the questions your buyers would type, and we ask those questions to AI
           answer engines — ChatGPT, Gemini, Perplexity and Google&apos;s AI answers. Every answer
           they write is stored word for word, and we count how often your brand is named in them.
-          Everything on the other pages is counted from those stored answers, over the last{" "}
-          {days} days.
+          Everything on the other pages is counted from those stored answers —{" "}
+          {span === "all"
+            ? "over the brand's whole history, from its first check to today. The range choice at the top of each page narrows it to 90 or 30 days."
+            : `over the last ${span} days, as picked in the range choice at the top of each page. All time shows the whole history.`}
         </Qa>
 
         <Qa q="What counts as a “mention”?">
@@ -161,9 +164,9 @@ export function GeoFaq({ brandName, days }: { brandName: string; days: number })
 
         <Qa q="I deleted a question — why is it still in the reports?">
           Deleting a question stops it being asked from the next check onwards; it does not delete
-          the answers it already collected. Those answers stay until they fall outside the last{" "}
-          {days} days, so a deleted question keeps appearing in the per-question reports for a
-          while and then disappears on its own. Nothing is broken and nothing needs re-deleting.
+          the answers it already collected. Those answers stay in the record, so over all time a
+          deleted question keeps appearing in the per-question reports; a 90- or 30-day range drops
+          it once its answers are older than that. Nothing is broken and nothing needs re-deleting.
         </Qa>
       </section>
 

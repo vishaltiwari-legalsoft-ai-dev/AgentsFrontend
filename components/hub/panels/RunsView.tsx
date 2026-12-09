@@ -12,19 +12,34 @@
  *  an account-level 30-day figure divided by a run count would look exactly like
  *  a measurement and be a guess. The footer totals what the record can stand
  *  behind — how many runs, and how long they took where anybody timed them.
+ *
+ *  The record arrives a page at a time. The specialist filter runs in the
+ *  backend's query, so picking one reads that specialist's whole record rather
+ *  than the newest two days of everything filtered after the fact, and Load more
+ *  walks back through it. Admins get a second list — the team's, scheduled runs
+ *  included — and every decision about paging, failures and who-ran-it lives in
+ *  `runs.ts`, where it is tested.
  */
 
-import { useMemo, useState } from "react";
-import type { RunRow, RunState } from "@/lib/api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  listRuns, listRunsMore, listTeamRuns,
+  type RunRow, type RunState, type RunsPage, type RunsQuery,
+} from "@/lib/api";
+import { useLoadSession } from "@/lib/load";
 import { useHeadline, useHub } from "../context";
 import { LIVE_AGENTS, WORKSPACE_SLUG, canOpenAgent, n } from "../model";
 import { Ic } from "../Sprite";
-import { Facet, Oops, PageHead, RuleHead, STATE_LABEL, Wait } from "../ui";
+import { Facet, PageHead, RuleHead, STATE_LABEL, Wait } from "../ui";
 import { RunRowCard } from "../RunLedger";
 import { clock, dayLabel, took } from "../format";
-import { useRuns } from "../useRuns";
+import {
+  RUNS_PAGE_SIZE, canSeeTeamRuns, effectiveScope, emptyWords, firstList, headlineWords, moreList,
+  moreWords, refreshList, runWho, runsFailure,
+  type RunsFailure, type RunsList, type RunsScope,
+} from "./runs";
 
-type SortKey = "state" | "title" | "agent" | "brand" | "action" | "when" | "took";
+type SortKey = "state" | "title" | "agent" | "who" | "brand" | "action" | "when" | "took";
 
 interface Col {
   key: SortKey;
@@ -51,10 +66,23 @@ const COLS: Col[] = [
   { key: "took", label: "Took", icon: "clock", num: true, value: (r) => r.took_seconds },
 ];
 
+/** The team view's extra column, after the specialist: who filed the row. */
+const WHO_COL: Col = { key: "who", label: "Ran by", icon: "user", value: (r) => runWho(r).label.toLowerCase() };
+
 const STATES: RunState[] = ["done", "running", "failed", "queued"];
+
+/** Poll while anything is moving — the same cadence `useRuns` keeps. */
+const LIVE_POLL_MS = 20_000;
+
+/** How long the search box waits for typing to stop before it asks. Every
+ *  question to a filtered list examines up to 500 rows. */
+const SEARCH_SETTLE_MS = 300;
 
 export function RunsView() {
   const { user, revision, openWork, toast } = useHub();
+  const [askedScope, setAskedScope] = useState<RunsScope>("mine");
+  const scope = effectiveScope(askedScope, user);
+  const teamAllowed = canSeeTeamRuns(user);
   const [agent, setAgent] = useState("all");
   const [state, setState] = useState<string>("all");
   const [brand, setBrand] = useState("all");
@@ -62,23 +90,27 @@ export function RunsView() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "when", dir: -1 });
 
-  // The facets and the free-text filter are applied by the backend over the
-  // caller's whole window, not by this component over one page — otherwise
-  // narrowing would only ever search what happened to be loaded.
-  const { state: feed, reload } = useRuns({ limit: 200, agent, state, brand, q }, revision);
-  const page = feed.data;
+  const settledQ = useSettled(q.trim(), SEARCH_SETTLE_MS);
+  // The team list has no brand facets to pick from, so a brand chosen on the
+  // caller's own list does not follow it across.
+  const brandAsked = scope === "team" ? "all" : brand;
+  const rec = useRunsRecord(scope, { agent, state, brand: brandAsked, q: settledQ }, revision);
+  const list = rec.list;
+  // The facets, total and week block describe the caller's whole overview
+  // window, not the filtered list, so they stay true across a filter change.
+  const overview = scope === "mine" ? rec.overview : null;
 
-  const totalLine = page
-    ? page.total === null
-      ? `showing the last ${n(page.scanned)}`
-      : `${n(page.total)} stored · showing the last ${n(page.scanned)}`
-    : "reading the record";
-  useHeadline(totalLine);
+  useHeadline(list ? headlineWords(scope, list.rows.length, overview?.total) : "reading the record");
+
+  const cols = useMemo(
+    () => (scope === "team" ? [...COLS.slice(0, 3), WHO_COL, ...COLS.slice(3)] : COLS),
+    [scope],
+  );
 
   const sorted = useMemo(() => {
-    if (!page) return [];
-    const col = COLS.find((c) => c.key === sort.key) || COLS[5];
-    return [...page.runs].sort((a, b) => {
+    if (!list) return [];
+    const col = cols.find((c) => c.key === sort.key) || cols.find((c) => c.key === "when")!;
+    return [...list.rows].sort((a, b) => {
       const x = col.value(a);
       const y = col.value(b);
       if (x === null || x === undefined) return 1;
@@ -86,12 +118,21 @@ export function RunsView() {
       if (x === y) return a.created_at < b.created_at ? 1 : -1;
       return (x > y ? 1 : -1) * sort.dir;
     });
-  }, [page, sort]);
+  }, [list, sort, cols]);
 
-  const filtered = agent !== "all" || state !== "all" || brand !== "all" || q.trim() !== "";
+  const filtered = agent !== "all" || state !== "all" || brandAsked !== "all" || q.trim() !== "";
 
   const clear = () => {
     setAgent("all"); setState("all"); setBrand("all"); setQ("");
+  };
+
+  const switchScope = (next: RunsScope) => {
+    if (next === askedScope) return;
+    setAskedScope(next);
+    setOpenId(null);
+    // Sorting by who ran it only exists on the team list; leaving it falls
+    // back to newest first.
+    if (sort.key === "who") setSort({ key: "when", dir: -1 });
   };
 
   const openAgent = (agentId: string) => {
@@ -107,76 +148,116 @@ export function RunsView() {
   // all of them, so the row's way out is offered per specialist, not per page.
   const mayOpen = (agentId: string) => canOpenAgent(agentId, user);
 
-  if (feed.phase === "failed" && !page) {
-    return <Oops what="The record could not be read." error={feed.error || ""} onRetry={reload} />;
-  }
-  if (!page) {
+  /** Admins only: whose record this is. Hidden entirely for anyone else, so a
+   *  non-admin is never offered a list the server would refuse. */
+  const scopeChoice = teamAllowed ? (
+    <div className="facets" role="group" aria-label="Whose runs">
+      <Facet on={scope === "mine"} label="Your runs" onClick={() => switchScope("mine")} />
+      <Facet on={scope === "team"} label="Team" onClick={() => switchScope("team")} />
+    </div>
+  ) : null;
+
+  const failed = overview ? overview.facets.states.failed || 0 : null;
+  const totalKnown = overview ? overview.total : null;
+  // The facet counts and the failure count are taken over the overview — the
+  // newest `scan_limit` rows. When that window is the whole record they are
+  // totals; when it is not, the list below can walk far past it, so a count
+  // beside a chip would read as a total it is not. Then the chips carry none
+  // and the failure count says what it was counted over.
+  const countsAreTotals = overview?.window_complete === true;
+  const newest = overview ? n(overview.scanned) : "";
+
+  const head = scope === "team" ? (
+    <PageHead
+      statement={<>Every run <b>across the team</b> is kept, scheduled ones included.</>}
+      lede="Each row says who ran it; runs the scheduler started say Scheduled. The scheduler files many runs a day, so picking a specialist gives a list you can read."
+    />
+  ) : (
+    <PageHead
+      statement={
+        // No overview, no claim: "none of them failed" is a count, and it is
+        // only said once the count has been read.
+        failed === null
+          ? "Every run is kept, including the ones that failed."
+          : !countsAreTotals
+            ? failed === 0
+              ? <>Every run is kept, and <b>none of the newest {newest} failed</b>.</>
+              : <>Every run is kept — <b>{n(failed)} of the newest {newest} failed</b>.</>
+            : failed === 0
+              ? <>Every run is kept, and <b>none of them failed</b>.</>
+              : <>Every run is kept, including the <b>{failed === 1 ? "one that failed" : `${n(failed)} that failed`}</b>.</>
+      }
+      lede={
+        !overview
+          ? rec.phase === "failed" ? "The list below could not be read." : "Reading the record."
+          : <>
+              {totalKnown === null
+                ? "The total could not be counted just now. "
+                : `${n(totalKnown)} runs are stored across your specialists. `}
+              Newest first, a page at a time — Load more at the foot of the list goes further back.
+              Narrow it below.
+            </>
+      }
+    />
+  );
+
+  // Nothing read yet for this record, and nothing failed: the only honest
+  // thing to draw is the wait.
+  if (!list && rec.phase !== "failed") {
     return (
       <>
-        <PageHead
-          statement="Every run is kept, including the ones that failed."
-          lede="Reading the record."
-        />
+        {head}
+        {scopeChoice}
         <Wait what="Reading the record" rows={6} />
       </>
     );
   }
 
-  const failed = page.facets.states.failed || 0;
-  const totalKnown = page.total;
+  const empty = list && list.rows.length === 0 ? emptyWords(list, filtered, scope) : null;
+  const tail = list ? moreWords(list) : "";
 
   return (
     <>
-      <PageHead
-        statement={
-          failed === 0
-            ? <>Every run is kept, and <b>none of them failed</b>.</>
-            : <>Every run is kept, including the <b>{failed === 1 ? "one that failed" : `${n(failed)} that failed`}</b>.</>
-        }
-        lede={
-          <>
-            {totalKnown === null
-              ? "The total could not be counted just now. "
-              : `${n(totalKnown)} runs are stored across your specialists. `}
-            This is the most recent {n(page.scanned)}
-            {page.window_complete ? "" : ", which is as far back as one page reads"}. Narrow it below.
-          </>
-        }
-      />
+      {head}
 
-      <div className="facets">
+      {scopeChoice}
+
+      <div className="facets" role="group" aria-label="Specialist">
         <Facet on={agent === "all"} label="All specialists" onClick={() => setAgent("all")} />
         {LIVE_AGENTS.map((a) => {
-          const f = page.facets.agents.find((x) => x.id === a.id);
+          // Counts come from the caller's own overview, and only when it is the
+          // whole record. The team list has no overview at all, so its chips
+          // carry no count rather than a wrong one.
+          const f = overview?.facets.agents.find((x) => x.id === a.id);
           return (
             <Facet
               key={a.id}
               on={agent === a.id}
               label={a.name}
-              count={f?.count ?? 0}
+              count={countsAreTotals ? f?.count ?? 0 : null}
               onClick={() => setAgent(a.id)}
             />
           );
         })}
       </div>
 
-      {page.facets.brands.length > 0 && (
-        <div className="facets">
+      {overview && overview.facets.brands.length > 0 && (
+        <div className="facets" role="group" aria-label="Brand">
           <Facet on={brand === "all"} label="Every brand" onClick={() => setBrand("all")} />
-          {page.facets.brands.map((b) => (
-            <Facet key={b.name} on={brand === b.name} label={b.name} count={b.count} onClick={() => setBrand(b.name)} />
+          {overview.facets.brands.map((b) => (
+            <Facet key={b.name} on={brand === b.name} label={b.name} count={countsAreTotals ? b.count : null} onClick={() => setBrand(b.name)} />
           ))}
         </div>
       )}
 
-      <div className="facets" style={{ marginBottom: 20 }}>
+      <div className="facets" role="group" aria-label="Outcome" style={{ marginBottom: 20 }}>
         <Facet on={state === "all"} label="Any outcome" onClick={() => setState("all")} />
         {STATES.map((s) => (
           <Facet
             key={s}
             on={state === s}
             label={STATE_LABEL[s]}
-            count={page.facets.states[s] ?? 0}
+            count={countsAreTotals ? overview?.facets.states[s] ?? 0 : null}
             onClick={() => setState(s)}
           />
         ))}
@@ -184,33 +265,48 @@ export function RunsView() {
 
       <RuleHead
         title={filtered ? "Filtered" : "Everything"}
-        note="Sort by any column. Open a run for what it made."
+        note="Sorting covers the runs loaded so far. Open a run for what it made."
         aside={
           <label className="find">
-            <span className="vh">Filter these runs by name, specialist or brand</span>
+            <span className="vh">
+              {scope === "team"
+                ? "Filter these runs by name, specialist, brand or who ran them"
+                : "Filter these runs by name, specialist or brand"}
+            </span>
             <Ic name="search" />
             <input
               type="search"
               value={q}
               onChange={(e) => setQ(e.target.value)}
               autoComplete="off"
-              placeholder={`Filter ${n(page.runs.length)} run${page.runs.length === 1 ? "" : "s"}`}
+              placeholder={scope === "team" ? "Filter by run, brand or person" : "Filter by run or brand"}
             />
           </label>
         }
       />
 
-      {page.runs.length === 0 ? (
+      {rec.refreshFailure && (
+        <p className="help" role="status" style={{ marginBottom: 12 }}>
+          The newest page could not be re-read just now ({rec.refreshFailure.message}). What is
+          shown was read earlier.
+        </p>
+      )}
+
+      {!list ? (
+        // The first page failed. The filters above stay usable — an index
+        // still building for one specialist must not strand the reader on it.
+        rec.failure && <RunsFailureBox failure={rec.failure} onRetry={rec.reload} />
+      ) : empty ? (
         <div className="empty">
-          <h4>{filtered ? "Nothing matches those filters" : "Nothing has run yet"}</h4>
-          <p>
-            {filtered
-              ? "Clear a filter to see the rest of the work."
-              : "Hand a specialist a brief and its run lands here — finished, failed or still going."}
-          </p>
-          {filtered && (
+          <h4>{empty.title}</h4>
+          <p>{empty.body}</p>
+          {empty.lookFurther ? (
+            <button type="button" className="btn btn--quiet btn--sm" onClick={rec.loadMore} disabled={rec.more.busy || rec.stale}>
+              {rec.more.busy ? "Looking…" : "Look further back"}
+            </button>
+          ) : filtered ? (
             <button type="button" className="btn btn--quiet btn--sm" onClick={clear}>Clear filters</button>
-          )}
+          ) : null}
         </div>
       ) : (
         <div className="tw tw--air">
@@ -219,7 +315,7 @@ export function RunsView() {
             <thead>
               <tr>
                 <th scope="col" className="rnum" aria-label="Row" />
-                {COLS.map((c) => {
+                {cols.map((c) => {
                   const on = sort.key === c.key;
                   return (
                     <th
@@ -254,25 +350,52 @@ export function RunsView() {
                     row={i + 1}
                     open={open}
                     duration={d}
+                    showWho={scope === "team"}
                     onToggle={() => setOpenId(open ? null : r.id)}
                     onOpenWorkspace={openAgent}
                     canOpenWorkspace={mayOpen}
-                    cols={COLS.length + 1}
+                    cols={cols.length + 1}
                   />
                 );
               })}
             </tbody>
             <tfoot>
               <tr>
-                <td colSpan={6}>
-                  {n(page.runs.length)} record{page.runs.length === 1 ? "" : "s"}
-                  {totalKnown !== null && page.runs.length < totalKnown ? ` of ${n(totalKnown)} stored` : ""}
+                <td colSpan={cols.length - 1}>
+                  {n(list.rows.length)} record{list.rows.length === 1 ? "" : "s"} loaded
+                  {totalKnown !== null && !filtered && list.rows.length < totalKnown ? ` of ${n(totalKnown)} stored` : ""}
                 </td>
                 <td className="num dim">total</td>
-                <td className="num">{totalTook(page.runs)}</td>
+                <td className="num">{totalTook(list.rows)}</td>
               </tr>
             </tfoot>
           </table>
+        </div>
+      )}
+
+      {list && !empty && (list.next !== null || tail) && (
+        <div className="inline" style={{ marginTop: 14, alignItems: "center", gap: 12 }}>
+          {list.next !== null && (
+            <button
+              type="button"
+              className="btn btn--quiet btn--sm"
+              onClick={rec.loadMore}
+              disabled={rec.more.busy || rec.stale}
+            >
+              <Ic name="down" />
+              {rec.more.busy ? "Loading…" : "Load more"}
+            </button>
+          )}
+          {tail && <p className="help" aria-live="polite" style={{ margin: 0 }}>{tail}</p>}
+        </div>
+      )}
+
+      {rec.more.failure && (
+        <div style={{ marginTop: 12 }}>
+          <RunsFailureBox
+            failure={rec.more.failure}
+            onRetry={rec.more.failure.action === "restart" ? rec.restart : rec.loadMore}
+          />
         </div>
       )}
 
@@ -292,6 +415,27 @@ export function RunsView() {
   );
 }
 
+/** A failed read in its own words — an index still building is not an outage,
+ *  and neither is an admin-only refusal. Never an empty list. */
+function RunsFailureBox({ failure, onRetry }: { failure: RunsFailure; onRetry: () => void }) {
+  return (
+    <div className="oops" role="alert">
+      <Ic name="x" />
+      <div>
+        <b>{failure.title}</b>
+        <p>{failure.message}</p>
+        {failure.action && (
+          <div className="oops__act">
+            <button type="button" className="btn btn--quiet btn--sm" onClick={onRetry}>
+              {failure.action === "restart" ? "Start the list again" : "Try again"}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function totalTook(runs: RunRow[]): string {
   const secs = runs.map((r) => r.took_seconds).filter((s): s is number => s !== null && s > 0);
   if (!secs.length) return "—";
@@ -300,17 +444,19 @@ function totalTook(runs: RunRow[]): string {
 }
 
 function RunTableRow({
-  run, row, open, duration, onToggle, onOpenWorkspace, canOpenWorkspace, cols,
+  run, row, open, duration, showWho, onToggle, onOpenWorkspace, canOpenWorkspace, cols,
 }: {
   run: RunRow;
   row: number;
   open: boolean;
   duration: string | null;
+  showWho: boolean;
   onToggle: () => void;
   onOpenWorkspace: (agentId: string) => void;
   canOpenWorkspace: (agentId: string) => boolean;
   cols: number;
 }) {
+  const who = showWho ? runWho(run) : null;
   return (
     <>
       <tr className={`rt__r ${run.state}${open ? " is-open" : ""}`}>
@@ -328,6 +474,9 @@ function RunTableRow({
             <em>{run.agent_name}</em>
           </span>
         </td>
+        {who && (
+          <td>{who.scheduled ? <span className="rt__tag">{who.label}</span> : <span className="dim">{who.label}</span>}</td>
+        )}
         <td>{run.brand ? <span className="rt__tag">{run.brand}</span> : <span className="dim">—</span>}</td>
         <td><span className="dim">{run.action || "—"}</span></td>
         <td className="num dim">
@@ -350,4 +499,177 @@ function RunTableRow({
       )}
     </>
   );
+}
+
+/* ------------------------------------------------------------- loading -- */
+
+/** A value that only changes once it has stopped changing for `ms`. */
+function useSettled<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return settled;
+}
+
+interface MoreState {
+  busy: boolean;
+  failure: RunsFailure | null;
+}
+
+const IDLE: MoreState = { busy: false, failure: null };
+
+interface RecordState {
+  /** The list this state belongs to — scope and filters, as one key. */
+  key: string;
+  phase: "loading" | "ready" | "failed";
+  /** The caller's own first page — facets, total, week, live. Null on the team
+   *  list, which has none. */
+  overview: RunsPage | null;
+  list: RunsList | null;
+  /** Why the first page failed, when nothing is on screen to keep. */
+  failure: RunsFailure | null;
+  /** A background re-read failed over a list that is still on screen. */
+  refreshFailure: RunsFailure | null;
+  more: MoreState;
+}
+
+const START: RecordState = {
+  key: "", phase: "loading", overview: null, list: null, failure: null, refreshFailure: null, more: IDLE,
+};
+
+/** The record, a page at a time. Built on `LoadSession` directly rather than
+ *  `session.run`, because a failure here has to keep its status and code —
+ *  "an index is still building" and "admins only" are different screens — and
+ *  `Load<T>` keeps only the sentence. */
+function useRunsRecord(
+  scope: RunsScope,
+  filters: { agent: string; state: string; brand: string; q: string },
+  revision: number,
+) {
+  const session = useLoadSession();
+  const { agent, state, brand, q } = filters;
+  const key = `${scope}|${agent}|${state}|${brand}|${q}`;
+  const [rec, setRec] = useState<RecordState>(START);
+  const [beat, setBeat] = useState(0);
+  const recRef = useRef(rec);
+  recRef.current = rec;
+  const lastKey = useRef<string | null>(null);
+  const lastScope = useRef<RunsScope | null>(null);
+
+  const reload = useCallback(() => setBeat((b) => b + 1), []);
+
+  useEffect(() => {
+    const query: RunsQuery = { limit: RUNS_PAGE_SIZE, agent, state, brand, q };
+    const attempt = session.begin("runs-first");
+    if (lastKey.current !== key) {
+      // A new list: a page still in flight for the old one has nowhere to land.
+      session.begin("runs-more");
+      lastKey.current = key;
+      // A narrower filter can keep the old rows up until its answer lands.
+      // Another person's record cannot: the team's rows drawn under "Your
+      // runs" for a second would be a false statement about whose they are.
+      const scopeChanged = lastScope.current !== null && lastScope.current !== scope;
+      lastScope.current = scope;
+      setRec((prev) => (scopeChanged ? START : { ...prev, more: IDLE }));
+    }
+    const ask: Promise<RunsPage | { runs: RunRow[]; next_cursor: string | null; page_scanned: number }> =
+      scope === "team"
+        ? listTeamRuns(query, null, { signal: attempt.signal })
+        : listRuns(query, { signal: attempt.signal });
+    ask.then(
+      (page) => {
+        if (!attempt.current()) return;
+        setRec((prev) => {
+          const same = prev.key === key && prev.list !== null;
+          return {
+            key,
+            phase: "ready",
+            overview: scope === "mine" ? (page as RunsPage) : null,
+            // The old list stays on screen while a new filter is read, and is
+            // replaced whole when it lands — never merged into rows that
+            // answered a different question.
+            list: same ? refreshList(prev.list!, page) : firstList(page),
+            failure: null,
+            refreshFailure: null,
+            more: same ? prev.more : IDLE,
+          };
+        });
+      },
+      (e: unknown) => {
+        const message = attempt.failure(e, "The record could not be read.");
+        if (message === null) return;
+        const failure = runsFailure(e, message, scope);
+        setRec((prev) => {
+          // A re-read of the list already on screen keeps it, and says so.
+          if (prev.key === key && prev.list !== null) return { ...prev, refreshFailure: failure };
+          // The caller's overview describes their whole window, not this
+          // filter, so a failed filter keeps it; another scope's does not.
+          const overview = prev.key.startsWith(`${scope}|`) ? prev.overview : null;
+          return { ...START, key, phase: "failed", failure, overview };
+        });
+      },
+    );
+  }, [session, key, scope, agent, state, brand, q, revision, beat]);
+
+  const loadMore = useCallback(() => {
+    const cur = recRef.current;
+    if (!cur.list || cur.list.next === null || cur.more.busy || cur.key !== key) return;
+    const cursor = cur.list.next;
+    const listKey = cur.key;
+    const query: RunsQuery = { limit: RUNS_PAGE_SIZE, agent, state, brand, q };
+    const attempt = session.begin("runs-more");
+    setRec((prev) => ({ ...prev, more: { busy: true, failure: null } }));
+    const ask = scope === "team"
+      ? listTeamRuns(query, cursor, { signal: attempt.signal })
+      : listRunsMore(query, cursor, { signal: attempt.signal });
+    ask.then(
+      (page) => {
+        if (!attempt.current()) return;
+        setRec((prev) => (prev.key !== listKey || !prev.list
+          ? prev
+          : { ...prev, list: moreList(prev.list, page), more: IDLE }));
+      },
+      (e: unknown) => {
+        const message = attempt.failure(e, "The next page could not be read.");
+        if (message === null) return;
+        setRec((prev) => (prev.key !== listKey
+          ? prev
+          : { ...prev, more: { busy: false, failure: runsFailure(e, message, scope) } }));
+      },
+    );
+  }, [session, key, scope, agent, state, brand, q]);
+
+  /** A cursor the server no longer accepts: drop the walked-back pages and read
+   *  the list from the newest run again. */
+  const restart = useCallback(() => {
+    setRec((prev) => ({ ...prev, list: null, phase: "loading", more: IDLE }));
+    reload();
+  }, [reload]);
+
+  const live = scope === "mine" ? rec.overview?.live : undefined;
+  const moving = !!live && (live.running > 0 || live.queued > 0);
+  useEffect(() => {
+    if (!moving) return;
+    const t = setInterval(reload, LIVE_POLL_MS);
+    return () => clearInterval(t);
+  }, [moving, reload]);
+
+  // The rows on screen answer an older question while a new filter is read;
+  // Load more would walk the old list, so it waits.
+  const stale = rec.key !== key;
+
+  return {
+    phase: rec.phase,
+    overview: rec.overview,
+    list: rec.list,
+    failure: rec.failure,
+    refreshFailure: rec.refreshFailure,
+    more: rec.more,
+    stale,
+    reload,
+    loadMore,
+    restart,
+  };
 }

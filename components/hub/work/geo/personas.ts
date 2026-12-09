@@ -104,8 +104,13 @@ export function deleteConfirmWords(picked: number, total: number): string {
 /** The line under every delete confirm. Deleting a question does not delete the
  *  answers it already collected, and the per-question reports keep listing it
  *  until those answers fall out of the window — said here so it is read as the
- *  design rather than reported later as a bug. */
-export function deleteAftermathWords(days: number): string {
+ *  design rather than reported later as a bug. Over the whole history nothing
+ *  ages out, and the line says that instead of promising it will. */
+export function deleteAftermathWords(days: number | "all"): string {
+  if (days === "all") {
+    return "Answers already collected are not deleted, so reports over all time keep showing these questions. "
+      + "A 90- or 30-day range drops them once their answers are older than that.";
+  }
   return `Answers already collected are not deleted, so reports keep showing these questions until they age out of the last ${days} days.`;
 }
 

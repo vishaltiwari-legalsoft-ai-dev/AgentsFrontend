@@ -160,6 +160,15 @@ describe("deleteAftermathWords", () => {
       + "until they age out of the last 30 days.",
     );
   });
+
+  it("over the whole history promises no ageing out — nothing ages out of all time", () => {
+    const words = deleteAftermathWords("all");
+    expect(words).toBe(
+      "Answers already collected are not deleted, so reports over all time keep showing these questions. "
+      + "A 90- or 30-day range drops them once their answers are older than that.",
+    );
+    expect(words).not.toContain("age out of");
+  });
 });
 
 describe("deletedWords", () => {

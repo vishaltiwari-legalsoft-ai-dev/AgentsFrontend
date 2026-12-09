@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { geoAnswers, type GeoAnswer } from "@/lib/api";
+import { geoAnswers, type GeoAnswersPage } from "@/lib/api";
 import { loadPending, useLoadSession, type Load } from "@/lib/load";
 import { Ic } from "../../Sprite";
 import { PageHead, Oops, Wait } from "../../ui";
@@ -19,10 +19,11 @@ import { n } from "../../model";
 import type { GeoData } from "../GeoWorkspace";
 import { AnswerCard, ENGINE_IDS, ENGINE_SHORT, ENGINE_TINY, engineName } from "./parts";
 import { bandsFrom, cellOf, factsOf, personaWords, type NamedFilter } from "./answerBands";
+import { askSpan, windowPhrase } from "./span";
 
 export function GeoAnswers({ data }: { data: GeoData }) {
   const session = useLoadSession();
-  const [all, setAll] = useState<Load<GeoAnswer[]>>(loadPending);
+  const [page, setPage] = useState<Load<GeoAnswersPage>>(loadPending);
   const [engine, setEngine] = useState<string>("all");
   const [status, setStatus] = useState<NamedFilter>("all");
   const [term, setTerm] = useState("");
@@ -38,16 +39,22 @@ export function GeoAnswers({ data }: { data: GeoData }) {
   useEffect(() => {
     void session.run(
       "geo-answers-all",
-      (s) => geoAnswers(
+      (s) => askSpan(data.span, (d) => geoAnswers(
         data.brandId,
-        { days: data.days, ...(engine === "all" ? {} : { engine }) },
+        { days: d, ...(engine === "all" ? {} : { engine }) },
         { signal: s },
-      ).then((r) => r.answers),
-      setAll,
+      )),
+      setPage,
       "The stored answers could not be read.",
       { keepStale: true },
     );
-  }, [session, data.brandId, data.days, engine]);
+  }, [session, data.brandId, data.span, engine]);
+
+  // The server sends at most 200, newest first, and counts every match in the
+  // window in `total` — so the page can say how many it is NOT showing rather
+  // than present the newest 200 as everything.
+  const all = { phase: page.phase, data: page.data?.answers ?? null, error: page.error };
+  const stored = page.data ? Math.max(page.data.total ?? 0, page.data.answers.length) : 0;
 
   const filtering = engine !== "all" || status !== "all" || term.trim() !== "";
 
@@ -67,6 +74,12 @@ export function GeoAnswers({ data }: { data: GeoData }) {
 
   const shown = bands.reduce((s, b) => s + b.rows.length, 0);
   const total = all.data?.length ?? 0;
+  const capped = stored > total;
+  // The answers' own coverage when the server sent it, else the report's —
+  // both describe the same window.
+  const phrase = windowPhrase(page.data?.coverage
+    ? { days: page.data.days ?? data.days, coverage: page.data.coverage }
+    : data);
 
   return (
     <>
@@ -74,9 +87,12 @@ export function GeoAnswers({ data }: { data: GeoData }) {
         statement={<>Every answer, <b>as the engine wrote it</b>.</>}
         lede={
           <>
-            {n(total)} stored answer{total === 1 ? "" : "s"} from the last {data.days} days, one
-            band per question. Open a band to read what each engine wrote — your name is marked in
-            marigold, a tracked competitor in blue.
+            {capped
+              ? `The newest ${n(total)} of ${n(stored)} stored answers ${phrase}`
+              : `${n(total)} stored answer${total === 1 ? "" : "s"} ${phrase}`}
+            , one band per question. Open a band to read what each engine wrote — your name is
+            marked in marigold, a tracked competitor in blue.
+            {capped ? " Pick an engine to read further back in its answers." : ""}
           </>
         }
       />
@@ -114,7 +130,7 @@ export function GeoAnswers({ data }: { data: GeoData }) {
         </button>
 
         <p className="help" aria-live="polite">
-          {all.data ? `${n(shown)} of ${n(total)} answers` : "reading"}
+          {all.data ? `${n(shown)} of ${n(total)} answers${capped ? ` (newest of ${n(stored)})` : ""}` : "reading"}
         </p>
       </div>
 
