@@ -1733,9 +1733,13 @@ export interface ChatLimits {
   resetsAt: number | null;
   /** The server said the day's questions are used up. */
   full: boolean;
+  /** …and the reason is her sheet's day of reads (429 `read_cap`), not the
+   *  question count: `used` is left as it was. The `limits` object never
+   *  carries this, so it lasts until `resetsAt` or the next `limits` read. */
+  reads: boolean;
 }
 
-export const NO_CHAT_LIMITS: ChatLimits = { used: null, cap: null, resetsAt: null, full: false };
+export const NO_CHAT_LIMITS: ChatLimits = { used: null, cap: null, resetsAt: null, full: false, reads: false };
 
 /** `null` when the reply carried no `limits` object: keep what is known. */
 export function readChatLimits(raw: unknown): ChatLimits | null {
@@ -1744,7 +1748,7 @@ export function readChatLimits(raw: unknown): ChatLimits | null {
   const used = count(o.used);
   const capRaw = count(o.cap);
   const cap = capRaw !== null && capRaw >= 1 ? capRaw : null;
-  return { used, cap, resetsAt: stamp(o.resets_at), full: used !== null && cap !== null && used >= cap };
+  return { used, cap, resetsAt: stamp(o.resets_at), full: used !== null && cap !== null && used >= cap, reads: false };
 }
 
 export interface ChatHistoryRead {
@@ -1872,16 +1876,28 @@ export function asksLeft(l: ChatLimits, fallbackCap: number | null, now = new Da
   return Math.max(0, cap - l.used);
 }
 
-/** The limits after a 429: used up until `resetsAt`. */
-export const chatLimitsFull = (l: ChatLimits, fallbackCap: number | null, resetsAt: number | null): ChatLimits => {
+/** The limits after a 429: used up until `resetsAt`. A `read_cap` (`reads`)
+ *  holds the same way but leaves the question count as it was. */
+export const chatLimitsFull = (
+  l: ChatLimits, fallbackCap: number | null, resetsAt: number | null, reads = false,
+): ChatLimits => {
   const cap = l.cap ?? fallbackCap;
-  return { used: cap ?? l.used, cap, resetsAt: resetsAt ?? l.resetsAt, full: true };
+  return { used: reads ? l.used : cap ?? l.used, cap, resetsAt: resetsAt ?? l.resetsAt, full: true, reads };
 };
 
 export const chatLimit = (cap: number | null): string =>
   cap === null
     ? "You've asked the most questions for one day. Ask again tomorrow; reporting a problem still works."
     : `You've asked ${n(cap)} questions today, the most for one day. Ask again tomorrow; reporting a problem still works.`;
+
+/** 429 `read_cap`: the agent's day of reads of her sheet is spent, apart from
+ *  the question count. Calm, like the question limit. */
+export const CHAT_READ_CAP =
+  "The agent has read your sheet as many times as it can today. You can ask again after midnight, India time. Reporting a problem still works.";
+
+/** The line under a held Ask, by why it is held. */
+export const chatLimitLine = (l: ChatLimits, fallbackCap: number | null): string =>
+  l.reads ? CHAT_READ_CAP : chatLimit(l.cap ?? fallbackCap);
 
 /** The quiet count under the input, only from 1 to 3 left. */
 export function chatLeft(left: number | null): string | null {
@@ -1926,8 +1942,9 @@ export type ChatAskFailure =
   /** Drawn in the exchange, with "Ask again". `setup`: the panel's own state
    *  changed under it (Gmail or the sheet), so the status is read again. */
   | { kind: "fail"; text: string; setup: boolean }
-  /** 429: her words go back in the box and the limit line shows. */
-  | { kind: "limit"; resetsAt: number | null }
+  /** 429: her words go back in the box and the limit line shows. `reads`:
+   *  the sheet-read cap (`read_cap`), not the question count (`daily_cap`). */
+  | { kind: "limit"; resetsAt: number | null; reads: boolean }
   /** 403 `off`: the band goes, and a toast says the question was not answered. */
   | { kind: "off" };
 
@@ -1939,7 +1956,9 @@ export function chatAskFailure(e: unknown): ChatAskFailure {
   const status = apiStatus(e);
   const code = apiCode(e);
   if (status === 403 && code === "off") return { kind: "off" };
-  if (status === 429 || code === "daily_cap") return { kind: "limit", resetsAt: stamp(codedField(e, "resets_at")) };
+  if (status === 429 || code === "daily_cap" || code === "read_cap") {
+    return { kind: "limit", resetsAt: stamp(codedField(e, "resets_at")), reads: code === "read_cap" };
+  }
   switch (code) {
     case "model_paused":
     case "model_failed":

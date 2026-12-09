@@ -29,13 +29,13 @@ import {
   CHAT_CLEARED_TOAST, CHAT_CLEAR_BUSY, CHAT_CLEAR_GO, CHAT_CLEAR_KEEP, CHAT_CLEAR_TITLE, CHAT_CLIENT_TIMEOUT_MS,
   CHAT_FAIL_SERVER, CHAT_HISTORY_FAIL, CHAT_HISTORY_LOADING, CHAT_HISTORY_QUIET_MS, CHAT_HISTORY_RETRY,
   CHAT_INPUT_LABEL, CHAT_LIVE_READING, CHAT_MAX_CHARS, CHAT_NOT_FOUND_TIP, CHAT_NO_SUBJECT, CHAT_OFFER_REPORT,
-  CHAT_OFF_TOAST, CHAT_PARTIAL, CHAT_PAUSED, CHAT_PLACEHOLDER, CHAT_READING, CHAT_REPORT_CANCEL, CHAT_REPORT_HELP,
-  CHAT_REPORT_LABEL, CHAT_REPORT_OPEN, CHAT_REPORT_PLACEHOLDER, CHAT_REPORT_SEND, CHAT_REPORT_SENDING,
+  CHAT_OFF_TOAST, CHAT_PARTIAL, CHAT_PAUSED, CHAT_PLACEHOLDER, CHAT_READING, CHAT_READ_CAP, CHAT_REPORT_CANCEL,
+  CHAT_REPORT_HELP, CHAT_REPORT_LABEL, CHAT_REPORT_OPEN, CHAT_REPORT_PLACEHOLDER, CHAT_REPORT_SEND, CHAT_REPORT_SENDING,
   CHAT_SENT_BODY, CHAT_SENT_TAG, CHAT_SHOW_ALL, CHAT_SHOW_FEWER, CHAT_SHOW_LESS, CHAT_SLOW_MS, CHAT_STARTERS,
   CHAT_STORY, CHAT_TITLE, CHAT_WAIT, CHAT_WAIT_LONG, NO_CHAT_LIMITS,
   asksLeft, chatAskFailure, chatAskedAsOf, chatAsOf, chatBlocks, chatCharsLeft, chatCitesResolved, chatClearBody,
-  chatClearFail, chatCut, chatEarlier, chatFrom, chatLang, chatLeft, chatLimit, chatLimitsFull, chatLive, chatMore,
-  chatRef, chatReportFailure, chatReportLimit, chatScopeLine, chatTextOk, citeLine, combineHistory, mergeExchange,
+  chatClearFail, chatCut, chatEarlier, chatFrom, chatLang, chatLeft, chatLimit, chatLimitLine, chatLimitsFull,
+  chatLive, chatMore, chatRef, chatReportFailure, chatReportLimit, chatScopeLine, chatTextOk, citeLine, combineHistory, mergeExchange,
   newClientId, offersReport, openOnArrival, readChatHistory, readChatReported, readChatSent, sameMessage,
   storedCount,
   type BoundText, type ChatAnswer, type ChatCite, type ChatExchange, type ChatLimits, type ChatPart,
@@ -293,11 +293,12 @@ export const InboxChat = memo(function InboxChat({ paused, reading, cap, reload,
         return;
       }
       if (f.kind === "limit") {
-        // Not a failed answer: she has simply used today's questions.
+        // Not a failed answer: today's questions, or today's reads of her
+        // sheet, are used up.
         setThread((t) => t.filter((x) => x.clientId !== clientId));
-        setLimits((l) => chatLimitsFull(l, cap, f.resetsAt));
+        setLimits((l) => chatLimitsFull(l, cap, f.resetsAt, f.reads));
         restore(q, clientId);
-        setLive(chatLimit(limits.cap ?? cap));
+        setLive(f.reads ? CHAT_READ_CAP : chatLimit(limits.cap ?? cap));
         return;
       }
       setThread((t) => t.map((x) => (x.clientId === clientId ? { ...x, status: "failed", fail: f.text } : x)));
@@ -460,7 +461,7 @@ export const InboxChat = memo(function InboxChat({ paused, reading, cap, reload,
 
   const holdLine = mode === "report"
     ? (reportsOut ? chatReportLimit(null) : null)
-    : atLimit ? chatLimit(limits.cap ?? cap) : paused ? CHAT_PAUSED : null;
+    : atLimit ? chatLimitLine(limits, cap) : paused ? CHAT_PAUSED : null;
   const countLine = mode === "ask" && !holdLine ? chatLeft(left) : null;
   const charsLine = chatCharsLeft(text);
   const typed = text.trim() !== "";

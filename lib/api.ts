@@ -5739,10 +5739,12 @@ export const inboxTabsExamples = (key: string, req?: RequestOptions) =>
  * because this page can deploy ahead of the backend: a missing one is read
  * as "nothing to say", never as a value.
  *
- * Refusals are `{code, message}` at the top level (the two caps add
- * `resets_at`): 403 `off` · 409 `not_connected` `no_sheet` `sheet_layout`
+ * Refusals are `{code, message}` at the top level (the caps add `resets_at`;
+ * `sheet_layout` and `sheet_unreachable` may add `retry_at`, which the panel
+ * does not read): 403 `off` · 409 `not_connected` `no_sheet` `sheet_layout`
  * `busy` · 422 `empty` `too_long` (over 1000 characters, after trimming) ·
- * 429 `daily_cap` `ticket_cap` · 502 `ticket_not_saved` · 503 `model_paused`
+ * 429 `daily_cap` `read_cap` (her sheet's reads for the day, apart from the
+ * question count) `ticket_cap` · 502 `ticket_not_saved` · 503 `model_paused`
  * `sheet_unreachable` `model_failed` `offline` · 500 `internal`. FastAPI's own
  * 422 (`detail` array) carries no code and is read as a generic failure. */
 

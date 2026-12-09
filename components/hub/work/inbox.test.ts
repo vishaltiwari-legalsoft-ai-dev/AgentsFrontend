@@ -5,10 +5,10 @@ import { ApiError, RequestTimeoutError } from "../../../lib/api";
 import {
   CHAT_CLIENT_TIMEOUT_MS, CHAT_FAIL_BUSY, CHAT_FAIL_EMPTY, CHAT_FAIL_INTERNAL, CHAT_FAIL_LONG, CHAT_FAIL_MODEL,
   CHAT_FAIL_SERVER, CHAT_FAIL_SETUP, CHAT_FAIL_SHEET, CHAT_FAIL_TIMEOUT, CHAT_LIVE_READING, CHAT_MAX_CHARS, CHAT_PAUSED,
-  CHAT_REPORT_EMPTY, CHAT_REPORT_HELP, CHAT_REPORT_OFF,
+  CHAT_READ_CAP, CHAT_REPORT_EMPTY, CHAT_REPORT_HELP, CHAT_REPORT_OFF,
   CHAT_SENT_BODY, CHAT_STARTERS, CHAT_STORY, CHAT_TITLE, NO_CHAT_LIMITS,
   asksLeft, chatAskFailure, chatAskedAsOf, chatAsOf, chatBlocks, chatCap, chatCharsLeft, chatCitesResolved,
-  chatClearBody, chatClearFail, chatCut, chatEarlier, chatFrom, chatLang, chatLeft, chatLimit, chatLimitsFull,
+  chatClearBody, chatClearFail, chatCut, chatEarlier, chatFrom, chatLang, chatLeft, chatLimit, chatLimitLine, chatLimitsFull,
   chatLive, chatMore, chatOn, chatParts, chatReportFailure, chatReportLimit, chatScopeLine, chatTextOk, citeDay,
   citeLine, combineHistory, disconnectDialogText, disconnectRowText, drawChat, mergeExchange, newClientId,
   offersReport, openOnArrival, readChatHistory, readChatLimits, readChatReported, readChatSent, readChatTurn,
@@ -1776,7 +1776,7 @@ describe("chat: reading a turn with defaults", () => {
     });
     expect(h.turns.map((t) => t.key)).toEqual(["ca", "cb"]);
     expect(h.turns.every((t) => t.restored)).toBe(true);
-    expect(h.limits).toEqual({ used: 7, cap: 30, resetsAt: Date.parse("2026-12-09T18:30:00Z"), full: false });
+    expect(h.limits).toEqual({ used: 7, cap: 30, resetsAt: Date.parse("2026-12-09T18:30:00Z"), full: false, reads: false });
     expect(h.ticketsLeft).toBe(4);
     expect(readChatHistory(undefined)).toEqual({ turns: [], limits: null, ticketsLeft: null });
     expect(readChatHistory({ turns: "x", limits: [], tickets_left: "4" })).toEqual({ turns: [], limits: null, ticketsLeft: null });
@@ -1784,7 +1784,7 @@ describe("chat: reading a turn with defaults", () => {
 
   it("reads limits, and knows the day is used up when used reaches the cap", () => {
     expect(readChatLimits({ used: 30, cap: 30 })?.full).toBe(true);
-    expect(readChatLimits({ used: 3, cap: 0 })).toEqual({ used: 3, cap: null, resetsAt: null, full: false });
+    expect(readChatLimits({ used: 3, cap: 0 })).toEqual({ used: 3, cap: null, resetsAt: null, full: false, reads: false });
     expect(readChatLimits(null)).toBeNull();
   });
 
@@ -1933,10 +1933,28 @@ describe("chat: a failed question, by code", () => {
 
   it("is the day's limit on a 429, with when it resets, at the top level or inside `detail`", () => {
     expect(chatAskFailure(coded(429, { code: "daily_cap", resets_at: "2026-12-09T18:30:00Z" })))
-      .toEqual({ kind: "limit", resetsAt: Date.parse("2026-12-09T18:30:00Z") });
+      .toEqual({ kind: "limit", resetsAt: Date.parse("2026-12-09T18:30:00Z"), reads: false });
     expect(chatAskFailure(coded(429, { detail: { code: "daily_cap", resets_at: "2026-12-09T18:30:00Z" } })))
-      .toEqual({ kind: "limit", resetsAt: Date.parse("2026-12-09T18:30:00Z") });
-    expect(chatAskFailure(coded(429, {}))).toEqual({ kind: "limit", resetsAt: null });
+      .toEqual({ kind: "limit", resetsAt: Date.parse("2026-12-09T18:30:00Z"), reads: false });
+    expect(chatAskFailure(coded(429, {}))).toEqual({ kind: "limit", resetsAt: null, reads: false });
+  });
+
+  it("is a limit too on a 429 `read_cap`, marked as the sheet's reads, with when it resets", () => {
+    const readCap = coded(429, {
+      code: "read_cap",
+      message: "The agent has looked at your sheet as many times as it can today. You can ask again after midnight, India time.",
+      resets_at: "2026-12-10T18:30:00+00:00",
+    });
+    expect(chatAskFailure(readCap)).toEqual({ kind: "limit", resetsAt: Date.parse("2026-12-10T18:30:00+00:00"), reads: true });
+    expect(chatAskFailure(coded(429, { detail: { code: "read_cap" } }))).toEqual({ kind: "limit", resetsAt: null, reads: true });
+  });
+
+  it("keeps the sheet's lines when its refusals carry a `retry_at`", () => {
+    const retry_at = "2026-12-10T10:20:00+00:00";
+    expect(chatAskFailure(coded(409, { code: "sheet_layout", message: "x", retry_at })))
+      .toEqual({ kind: "fail", text: CHAT_FAIL_SETUP, setup: true });
+    expect(chatAskFailure(coded(503, { code: "sheet_unreachable", message: "x", retry_at })))
+      .toEqual({ kind: "fail", text: CHAT_FAIL_SHEET, setup: false });
   });
 
   it("is off only for a 403 coded off; any other 403 is a failure like the rest", () => {
@@ -2030,7 +2048,7 @@ describe("chat: the backend's own shapes (f8043cf)", () => {
     ticket: { ref: "A12-7F3K2Q", filed_at: "2026-12-09T10:12:00+00:00" },
   };
   const limits = { used: 3, cap: 30, resets_at: "2026-12-09T18:30:00+00:00" };
-  const readLimits = { used: 3, cap: 30, resetsAt: Date.parse(limits.resets_at), full: false };
+  const readLimits = { used: 3, cap: 30, resetsAt: Date.parse(limits.resets_at), full: false, reads: false };
 
   it("reads a question turn: her words, the answer, the one server-built link, the sender from `from`", () => {
     const t = readChatTurn(question)!;
@@ -2201,18 +2219,38 @@ describe("chat: limits", () => {
   const RESET = Date.parse("2026-12-09T18:30:00Z");
 
   it("counts questions left from the day's limits, the status cap standing in until they load", () => {
-    expect(asksLeft({ used: 27, cap: 30, resetsAt: RESET, full: false }, null, new Date(RESET - 1))).toBe(3);
-    expect(asksLeft({ used: 7, cap: null, resetsAt: null, full: false }, 30)).toBe(23);
+    expect(asksLeft({ used: 27, cap: 30, resetsAt: RESET, full: false, reads: false }, null, new Date(RESET - 1))).toBe(3);
+    expect(asksLeft({ used: 7, cap: null, resetsAt: null, full: false, reads: false }, 30)).toBe(23);
     expect(asksLeft(NO_CHAT_LIMITS, 30)).toBeNull();
-    expect(asksLeft({ used: 40, cap: 30, resetsAt: null, full: false }, null)).toBe(0);
+    expect(asksLeft({ used: 40, cap: 30, resetsAt: null, full: false, reads: false }, null)).toBe(0);
   });
 
   it("is used up after a 429 until the day turns over", () => {
     const full = chatLimitsFull(NO_CHAT_LIMITS, 30, RESET);
-    expect(full).toEqual({ used: 30, cap: 30, resetsAt: RESET, full: true });
+    expect(full).toEqual({ used: 30, cap: 30, resetsAt: RESET, full: true, reads: false });
     expect(asksLeft(full, 30, new Date(RESET - 1))).toBe(0);
     expect(asksLeft(full, 30, new Date(RESET))).toBe(30);
     expect(asksLeft(chatLimitsFull(NO_CHAT_LIMITS, null, null), null)).toBe(0);
+  });
+
+  it("holds Ask the same way after a `read_cap`, leaving the question count as it was", () => {
+    const before = { used: 12, cap: 30, resetsAt: null, full: false, reads: false };
+    const held = chatLimitsFull(before, 30, RESET, true);
+    expect(held).toEqual({ used: 12, cap: 30, resetsAt: RESET, full: true, reads: true });
+    expect(asksLeft(held, 30, new Date(RESET - 1))).toBe(0);
+    expect(asksLeft(held, 30, new Date(RESET))).toBe(30);
+    // The `limits` object never says why; a fresh read is the question count alone.
+    expect(readChatLimits({ used: 12, cap: 30, resets_at: "2026-12-09T18:30:00Z" })).toMatchObject({ full: false, reads: false });
+  });
+
+  it("says why Ask is held: her sheet's reads, or the day's questions", () => {
+    const held = chatLimitsFull(NO_CHAT_LIMITS, 30, RESET, true);
+    expect(chatLimitLine(held, 30)).toBe(CHAT_READ_CAP);
+    expect(CHAT_READ_CAP).toBe(
+      "The agent has read your sheet as many times as it can today. You can ask again after midnight, India time. Reporting a problem still works.",
+    );
+    expect(chatLimitLine(chatLimitsFull(NO_CHAT_LIMITS, 30, RESET), null)).toBe(chatLimit(30));
+    expect(chatLimitLine(chatLimitsFull(NO_CHAT_LIMITS, null, null), 25)).toBe(chatLimit(25));
   });
 
   it("says the limit with the number when it is known", () => {
