@@ -5547,6 +5547,9 @@ export interface InboxStatus {
    *  then the Work tabs band is not drawn at all. */
   profile?: InboxProfile | null;
   tabs?: InboxTabs | null;
+  /** "Ask about your mail" (a12 chat P1). Optional and read with a default:
+   *  absent, `null`, or any state but `"on"` means the band is not drawn. */
+  chat?: InboxChatSwitch | null;
   /** The first pass over the last 90 days. `total` is null until it is known;
    *  `state` is null for an account that has never connected Gmail (the
    *  backend has no backfill document to read a state from yet). */
@@ -5725,3 +5728,129 @@ export const inboxTabsDismiss = () =>
 export const inboxTabsExamples = (key: string, req?: RequestOptions) =>
   getJson<{ key: string; subjects: string[] }>(
     `/api/inbox/tabs/examples?key=${encodeURIComponent(key)}`, req);
+
+/* ------------- Inbox Triage chat (a12 chat P1: "Ask about your mail") ------
+ *
+ * Every wire shape of the chat lives in this one block, and every field is
+ * read through `readChatTurn` / `readChatHistory` / `readChatLimits` in
+ * `components/hub/work/inbox.ts`, so a renamed field is a change here and
+ * there, nowhere else. Where `api-contract.md` and `decisions.md` disagree on
+ * a field, decisions.md wins (the `scope` block, `ticket.ref`, the reports
+ * route). Every field is optional because this page deploys ahead of the
+ * backend: a missing one is read as "nothing to say", never as a value. */
+
+/** `chat` in the status payload. */
+export interface InboxChatSwitch {
+  state?: "off" | "on" | string | null;
+  /** Questions a day. The chat routes' own `limits.cap` wins once loaded. */
+  cap?: number | null;
+}
+
+/** One email an answer stood on. `url` is built by the server (with
+ *  `authuser` set to her connected address); the panel never builds one.
+ *  `link` is the contract's earlier name for the same field. */
+export interface InboxChatCitation {
+  n?: number | null;
+  message_id?: string | null;
+  url?: string | null;
+  link?: string | null;
+  title?: string | null;
+  from?: string | null;
+  /** `YYYY-MM-DD`. */
+  date?: string | null;
+  source?: string | null;
+}
+
+/** What the answer actually searched (decisions.md §5). */
+export interface InboxChatScope {
+  /** The last successful read of her mail the answer used. */
+  as_of?: string | null;
+  rows_searched?: number | null;
+  rows_since?: string | null;
+  open_seen?: number | null;
+  open_total?: number | null;
+  backfill_running?: boolean | null;
+}
+
+export interface InboxChatTicket {
+  /** `A12-` and six characters, shown verbatim. */
+  ref?: string | null;
+  filed_at?: string | null;
+}
+
+export interface InboxChatAnswer {
+  /** P1: answer | not_found | clarify | out_of_scope | ticket_offer, and
+   *  report for a problem she sent. Anything else is drawn as plain text with
+   *  its citations. */
+  kind?: string | null;
+  text?: string | null;
+  citations?: InboxChatCitation[] | null;
+  /** Always [] in P1; reserved for P2. Not read. */
+  proposals?: unknown[] | null;
+  ticket?: InboxChatTicket | null;
+  scope?: InboxChatScope | null;
+}
+
+/** One exchange: her words and what came back. A problem report is a turn
+ *  too, marked `kind: "report"` on the turn or on its answer. */
+export interface InboxChatTurn {
+  id?: string | null;
+  client_id?: string | null;
+  at?: string | null;
+  kind?: string | null;
+  question?: { text?: string | null } | null;
+  answer?: InboxChatAnswer | null;
+  ticket?: InboxChatTicket | null;
+}
+
+/** Her questions today. Resets at midnight Asia/Kolkata (`resets_at`). */
+export interface InboxChatLimits {
+  used?: number | null;
+  cap?: number | null;
+  resets_at?: string | null;
+}
+
+export interface InboxChatHistory {
+  state?: string | null;
+  turns?: InboxChatTurn[] | null;
+  limits?: InboxChatLimits | null;
+  tickets_left?: number | null;
+}
+
+export interface InboxChatSent {
+  turn?: InboxChatTurn | null;
+  limits?: InboxChatLimits | null;
+  /** True when `client_id` matched a stored turn: nothing new was counted. */
+  replayed?: boolean | null;
+}
+
+export interface InboxChatReported {
+  turn?: InboxChatTurn | null;
+  tickets_left?: number | null;
+  replayed?: boolean | null;
+}
+
+export interface InboxChatCleared {
+  turns?: InboxChatTurn[] | null;
+  limits?: InboxChatLimits | null;
+}
+
+/** Her history, oldest first. One Firestore read. 403 `{code: "off"}` when the
+ *  switch does not cover her. */
+export const inboxChatHistory = (req?: RequestOptions) =>
+  getJson<InboxChatHistory>("/api/inbox/chat?limit=20", req);
+
+/** One question, answered whole (never streamed). `clientId` is made once per
+ *  typed message and sent again on a retry, so a retry replays rather than
+ *  asks twice. Refusals are `{code, message}` at the top level. */
+export const inboxChatSend = (text: string, clientId: string, req?: RequestOptions) =>
+  postJson<InboxChatSent>("/api/inbox/chat/messages", { text, client_id: clientId }, req);
+
+/** A problem report to the team. No model call, so it works while asking is
+ *  paused or capped; idempotent on `clientId`. */
+export const inboxChatReport = (text: string, clientId: string, req?: RequestOptions) =>
+  postJson<InboxChatReported>("/api/inbox/chat/reports", { text, client_id: clientId }, req);
+
+/** Clears her turns. The day's count is kept; reports stay with the team. */
+export const inboxChatClear = (req?: RequestOptions) =>
+  deleteJson<InboxChatCleared>("/api/inbox/chat", req);

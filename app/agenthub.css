@@ -3524,6 +3524,44 @@ textarea { resize: vertical; line-height: 1.55; }
 .inbox .trow.is-off .trow__about,
 .inbox .trow.is-off .trow__n > span:first-child { color: var(--fg-3); }
 
+/* Ask about your mail (a12 chat P1): the MR Ask's `.qa` exchange in the panel's own
+   statement-then-lede grammar. The first block of an answer is the verdict, in full ink;
+   the rest is secondary ink; the emails it stood on sit under it as a quiet list. Nothing
+   here is an alarm, so nothing is red: errors are ink, marked by weight and a sentence.
+   No new colour, spacing or type value — every one below is already used elsewhere. */
+.inbox .mailask .rule-head h2 { width: fit-content; }
+.inbox .mailask .rule-head .hook__note { margin-top: 3px; max-width: 62ch; line-height: 1.45; }
+.inbox .mailask .rule-head .aside { display: inline-flex; gap: var(--s3); }
+.inbox .mailask .err { color: var(--fg); }
+.inbox .mailask .btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.inbox .mailask__starters { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 var(--s4); }
+.inbox .mailask__starters .chip { padding-left: 13px; }
+.inbox .mailask__histfail { margin: 0 0 var(--s4); }
+.inbox .mailask__earlier { margin: 0 0 var(--s4); }
+.inbox .mailask__earlier[open] > summary { margin-bottom: var(--s4); }
+.inbox .mailask__thread { list-style: none; margin: 0 0 var(--s5); padding: 0; display: grid; gap: var(--s5); }
+/* Quieter than the page statement; the MR Ask keeps its 17px. */
+.inbox .mailask .qa__q { font-size: 14px; font-weight: 650; }
+.inbox .mailask .mailask__verdict { color: var(--fg); }
+.inbox .mailask__list { margin: 0; padding-left: var(--s4); max-width: 72ch; font-size: 14px; line-height: 1.65; color: var(--fg-2); }
+.inbox .mailask .mailask__mark { margin: 0 2px; vertical-align: 1px; text-decoration: none; }
+.inbox .mailask a.mailask__mark:hover { color: var(--fg); border-color: var(--fg-2); }
+.inbox .mailask__lead, .inbox .mailask__foot { margin: 0; font-size: 11px; color: var(--fg-3); }
+/* `.inbox a` underlines every link; a stack of underlined email lines reads as noise, so
+   this list underlines on hover only. */
+.inbox .mailask__cites { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.inbox .mailask__cites li { font-size: 12px; color: var(--fg-2); }
+.inbox .mailask__cites a { color: inherit; text-decoration: none; }
+.inbox .mailask__cites a:hover { color: var(--fg); text-decoration: underline; }
+.inbox .mailask__n { margin-right: var(--s2); color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.inbox .mailask__sent { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s2); font-size: 12px; color: var(--fg); }
+.inbox .mailask__acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.inbox .mailask__fail .mailask__acts, .inbox .mailask__compose .mailask__acts { margin-top: var(--s2); }
+.inbox .mailask__label { display: block; margin-bottom: 5px; font-size: 12px; font-weight: 650; }
+.inbox .mailask__box { display: flex; align-items: flex-end; gap: var(--s2); }
+.inbox .mailask__box textarea { flex: 1; min-width: 0; max-width: 76ch; min-height: 36px; resize: none; }
+.inbox .mailask__compose .hook__note, .inbox .mailask__compose .err { max-width: 76ch; margin-top: var(--s2); }
+
 @media (max-width: 760px) {
   .inbox .ctl { justify-content: flex-start; }
 }
@@ -3532,4 +3570,6 @@ textarea { resize: vertical; line-height: 1.55; }
   .inbox .trow__n { grid-column: 2; justify-items: start; padding-top: 0; text-align: left; }
   .inbox .trow.is-read { grid-template-columns: minmax(0, 1fr); }
   .inbox .trow.is-read .trow__n { grid-column: 1; }
+  .inbox .mailask__box { flex-wrap: wrap; }
+  .inbox .mailask__box textarea { flex-basis: 100%; max-width: none; }
 }

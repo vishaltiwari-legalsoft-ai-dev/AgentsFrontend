@@ -1,6 +1,18 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { InboxProfile, InboxStatus, InboxTab, InboxTabs } from "@/lib/api";
+import { ApiError, RequestTimeoutError } from "../../../lib/api";
 import {
+  CHAT_CLIENT_TIMEOUT_MS, CHAT_FAIL_BUSY, CHAT_FAIL_LONG, CHAT_FAIL_MODEL, CHAT_FAIL_SERVER, CHAT_FAIL_SETUP,
+  CHAT_FAIL_SHEET, CHAT_FAIL_TIMEOUT, CHAT_LIVE_READING, CHAT_MAX_CHARS, CHAT_PAUSED, CHAT_REPORT_HELP, CHAT_REPORT_OFF,
+  CHAT_SENT_BODY, CHAT_STARTERS, CHAT_STORY, CHAT_TITLE, NO_CHAT_LIMITS,
+  asksLeft, chatAskFailure, chatAskedAsOf, chatAsOf, chatBlocks, chatCap, chatCharsLeft, chatCitesResolved,
+  chatClearBody, chatClearFail, chatCut, chatEarlier, chatFrom, chatLang, chatLeft, chatLimit, chatLimitsFull,
+  chatLive, chatMore, chatOn, chatParts, chatReportFailure, chatReportLimit, chatScopeLine, chatTextOk, citeDay,
+  citeLine, combineHistory, disconnectDialogText, disconnectRowText, drawChat, mergeExchange, newClientId,
+  offersReport, openOnArrival, readChatHistory, readChatLimits, readChatReported, readChatSent, readChatTurn,
+  sameMessage, storedCount,
+  type ChatBlock, type ChatCite, type ChatExchange,
   DEFAULT_RESERVED, DEFERRED_TEXT, FILTERED_TEXT, MODEL_PAUSED_TEXT, TABS_READY_REST, TABS_READY_SECOND,
   TABS_WORKING_BODY, TABS_WORKING_STORY,
   addOwnRow, alwaysOnLine, appendSuggestions, checkForm, checkRow, choicesOf, cleanTabText, clockDay, countLine,
@@ -1590,5 +1602,607 @@ describe("work tabs: sample subjects", () => {
     // is not read into anything the band draws.
     const s = on({ profile: profile({ tabs: [{ ...SUGGESTIONS![0], sample_subjects: ["secret"] } as never] }) });
     expect(JSON.stringify(tabsBand(s, stateOf(s), NOW))).not.toContain("secret");
+  });
+});
+
+/* ================================================================ chat == */
+
+/* "Ask about your mail" (a12 chat P1). Fixtures are shaped like
+ * api-contract.md as amended by decisions.md. Times are built in the
+ * machine's own zone, so the "today"/"yesterday" and clock lines read the
+ * same wherever the suite runs. */
+
+const CNOW = new Date(2026, 11, 9, 16, 0);
+/** A local moment on day `d` of December 2026, as ISO. */
+const dec = (d: number, h = 9, m = 0) => new Date(2026, 11, d, h, m).toISOString();
+const MAIL = (id: string) => `https://mail.google.com/mail/u/?authuser=ceo%40example.com#all/${id}`;
+const CID = "8f0c2d1e-1111-4111-8111-111111111111";
+
+const chatOnStatus = (over: Partial<InboxStatus> = {}): InboxStatus => mk({ chat: { state: "on", cap: 30 }, ...over });
+
+const turnRaw = (over: Record<string, unknown> = {}, answer: Record<string, unknown> = {}) => ({
+  id: "c_3fa9c01b2e",
+  client_id: CID,
+  at: dec(9, 15, 41),
+  question: { text: "Invoice wale mail ka kya hua?" },
+  answer: {
+    kind: "answer",
+    text: "Priya ne Dec 3 ko November ka invoice bheja tha, aur aapne abhi tak reply nahi kiya. [1]\n\nAccounts se Dec 7 ko ek reminder bhi aaya hai. [2]",
+    citations: [
+      { n: 1, message_id: "18c2", url: MAIL("18c2"), title: "Invoice #4471 for November", from: "Priya Sharma", date: "2026-12-03", source: "inbox" },
+      { n: 2, message_id: "18c3", url: MAIL("18c3"), title: "Reminder: invoice #4471", from: "Accounts Team", date: "2026-12-07", source: "open" },
+    ],
+    proposals: [],
+    ticket: null,
+    scope: { as_of: dec(9, 14, 5), rows_searched: 400, rows_since: "2026-12-06", open_seen: 200, open_total: 685, backfill_running: false },
+    ...answer,
+  },
+  ...over,
+});
+
+const ex = (over: Partial<ChatExchange> = {}): ChatExchange => ({
+  key: "k1", id: "c_1", clientId: "k1", at: CNOW.getTime(), kind: "question", text: "Aaj kya karna chahiye?",
+  answer: { kind: "answer", text: "Teen kaam.", cites: [], scope: null }, ref: null, status: "done", fail: null,
+  restored: false, ...over,
+});
+
+const cite = (n: number, over: Partial<ChatCite> = {}): ChatCite => ({
+  n, url: MAIL(`m${n}`), from: "Priya Sharma", title: `Subject ${n}`, date: "2026-12-03", ...over,
+});
+
+const coded = (status: number, body: Record<string, unknown>) => new ApiError("Request failed", status, body);
+
+describe("chat: when the band is drawn", () => {
+  it("is drawn when the status says on and her mail has been read", () => {
+    expect(drawChat(chatOnStatus())).toBe(true);
+    expect(chatOn(chatOnStatus())).toBe(true);
+  });
+
+  it("draws nothing with no chat key, a null one, off, or a state this build does not know", () => {
+    expect(drawChat(mk())).toBe(false);
+    expect(drawChat(mk({ chat: null }))).toBe(false);
+    expect(drawChat(mk({ chat: { state: "off", cap: 30 } }))).toBe(false);
+    expect(drawChat(mk({ chat: { state: "beta" } }))).toBe(false);
+    expect(drawChat(mk({ chat: {} }))).toBe(false);
+    expect(drawChat(mk({ chat: "on" as never }))).toBe(false);
+  });
+
+  it("draws nothing before the first read, without Gmail (a revoked grant too), with a bad sheet, or with a12 off", () => {
+    expect(drawChat(chatOnStatus({ last_poll: { at: null, ok: null, messages_read: null, error: null } }))).toBe(false);
+    expect(drawChat(chatOnStatus({ gmail: { connected: false, address: null, connected_at: null } }))).toBe(false);
+    expect(drawChat(chatOnStatus({ sheet: { ...mk().sheet, check: "not_shared" } }))).toBe(false);
+    expect(drawChat(chatOnStatus({ sheet: { id: null, url: null, title: null, check: null, checked_at: null } }))).toBe(false);
+    expect(drawChat(chatOnStatus({ enabled: false }))).toBe(false);
+  });
+
+  it("is drawn while the 90-day read runs, while the AI service is paused, and after a failed read", () => {
+    const reading = chatOnStatus({ backfill: { state: "running", done: 400, total: 3400 } });
+    expect(stateOf(reading)).toBe("backfilling");
+    expect(drawChat(reading)).toBe(true);
+    const paused = chatOnStatus({ model_breaker: { open: true, open_until: null, reason: null, since: before(30), status: 402 } });
+    expect(stateOf(paused)).toBe("paused");
+    expect(drawChat(paused)).toBe(true);
+    const failed = chatOnStatus({ last_poll: { at: before(3), ok: false, messages_read: null, error: "Gmail timed out" } });
+    expect(stateOf(failed)).toBe("read_failed");
+    expect(drawChat(failed)).toBe(true);
+  });
+
+  it("reads the day's cap from the status only when it is a real number", () => {
+    expect(chatCap(chatOnStatus())).toBe(30);
+    expect(chatCap(mk({ chat: { state: "on" } }))).toBeNull();
+    expect(chatCap(mk({ chat: { state: "on", cap: 0 } }))).toBeNull();
+    expect(chatCap(mk({ chat: { state: "on", cap: "30" as never } }))).toBeNull();
+    expect(chatCap(mk())).toBeNull();
+  });
+});
+
+describe("chat: reading a turn with defaults", () => {
+  it("reads a contract-shaped answer whole", () => {
+    const t = readChatTurn(turnRaw())!;
+    expect(t).toMatchObject({
+      key: CID, id: "c_3fa9c01b2e", clientId: CID, at: Date.parse(dec(9, 15, 41)), kind: "question",
+      text: "Invoice wale mail ka kya hua?", ref: null, status: "done", fail: null, restored: false,
+    });
+    expect(t.answer?.kind).toBe("answer");
+    expect(t.answer?.cites).toEqual([
+      { n: 1, url: MAIL("18c2"), from: "Priya Sharma", title: "Invoice #4471 for November", date: "2026-12-03" },
+      { n: 2, url: MAIL("18c3"), from: "Accounts Team", title: "Reminder: invoice #4471", date: "2026-12-07" },
+    ]);
+    expect(t.answer?.scope).toEqual({
+      asOf: dec(9, 14, 5), rows: 400, since: "2026-12-06", openSeen: 200, openTotal: 685, reading: false,
+    });
+    expect(readChatTurn(turnRaw(), true)?.restored).toBe(true);
+  });
+
+  it("follows only an https link the server built, under `url` or the contract's `link`", () => {
+    const one = (c: Record<string, unknown>) => readChatTurn(turnRaw({}, { citations: [c] }))!.answer!.cites[0];
+    expect(one({ n: 1, link: MAIL("x") }).url).toBe(MAIL("x"));
+    expect(one({ n: 1, url: MAIL("y"), link: MAIL("x") }).url).toBe(MAIL("y"));
+    expect(one({ n: 1, url: "javascript:alert(1)" }).url).toBeNull();
+    expect(one({ n: 1, url: "http://mail.google.com/x" }).url).toBeNull();
+    expect(one({ n: 1, url: "not a url" }).url).toBeNull();
+    expect(one({ n: 1 }).url).toBeNull();
+  });
+
+  it("cleans sender and subject, numbers a citation by position when it has no `n`, and drops a bad date", () => {
+    const c = readChatTurn(turnRaw({}, { citations: [{ title: "Pay‮ment\ndue", from: "‏Rahul", date: "Dec 3" }] }))!.answer!.cites[0];
+    expect(c).toEqual({ n: 1, url: null, from: "Rahul", title: "Payment due", date: null });
+    expect(readChatTurn(turnRaw({}, { citations: [null, "x", { n: 0 }] }))!.answer!.cites).toEqual([
+      { n: 3, url: null, from: "", title: "", date: null },
+    ]);
+  });
+
+  it("keeps a kind it does not know, with its citations, so it can be drawn as plain text", () => {
+    const t = readChatTurn(turnRaw({}, { kind: "action_offer" }))!;
+    expect(t.answer?.kind).toBe("action_offer");
+    expect(t.answer?.cites).toHaveLength(2);
+    expect(readChatTurn(turnRaw({}, { kind: undefined }))!.answer?.kind).toBe("answer");
+  });
+
+  it("reads a report, marked on its answer or on the turn, with its reference", () => {
+    const onAnswer = readChatTurn(turnRaw({ question: { text: "Upcoming mein done cheezein dikh rahi hain" } }, {
+      kind: "report", text: "", citations: [], ticket: { ref: "A12-7F3K2Q", filed_at: dec(9, 15, 42) },
+    }))!;
+    expect(onAnswer).toMatchObject({ kind: "report", ref: "A12-7F3K2Q", answer: null, text: "Upcoming mein done cheezein dikh rahi hain" });
+    const onTurn = readChatTurn({ id: "r1", kind: "report", question: { text: "Sheet galat hai" }, ticket: { ref: "A12-AB12CD" } })!;
+    expect(onTurn).toMatchObject({ key: "r1", kind: "report", ref: "A12-AB12CD", answer: null });
+  });
+
+  it("is not a turn without an id, without her words, or a question with no answer", () => {
+    expect(readChatTurn(null)).toBeNull();
+    expect(readChatTurn("turn")).toBeNull();
+    expect(readChatTurn(turnRaw({ id: null, client_id: null }))).toBeNull();
+    expect(readChatTurn(turnRaw({ question: { text: "  " } }))).toBeNull();
+    expect(readChatTurn(turnRaw({ question: null }))).toBeNull();
+    expect(readChatTurn(turnRaw({ answer: null }))).toBeNull();
+    // Keyed by its id when the client id is missing.
+    expect(readChatTurn(turnRaw({ client_id: null }))?.key).toBe("c_3fa9c01b2e");
+  });
+
+  it("reads scope fields with defaults: only `backfill_running: true` is a running read", () => {
+    const s = (scope: unknown) => readChatTurn(turnRaw({}, { scope }))!.answer!.scope;
+    expect(s(undefined)).toBeNull();
+    expect(s({ as_of: "yesterday", rows_searched: -1, rows_since: "soon", open_seen: "200", backfill_running: "yes" })).toEqual({
+      asOf: null, rows: null, since: null, openSeen: null, openTotal: null, reading: false,
+    });
+    expect(s({ backfill_running: true })?.reading).toBe(true);
+  });
+
+  it("reads history oldest first, as restored, and skips what is not a turn", () => {
+    const h = readChatHistory({
+      state: "on", turns: [turnRaw({ id: "a", client_id: "ca" }), { junk: true }, turnRaw({ id: "b", client_id: "cb" })],
+      limits: { used: 7, cap: 30, resets_at: "2026-12-09T18:30:00Z" }, tickets_left: 4,
+    });
+    expect(h.turns.map((t) => t.key)).toEqual(["ca", "cb"]);
+    expect(h.turns.every((t) => t.restored)).toBe(true);
+    expect(h.limits).toEqual({ used: 7, cap: 30, resetsAt: Date.parse("2026-12-09T18:30:00Z"), full: false });
+    expect(h.ticketsLeft).toBe(4);
+    expect(readChatHistory(undefined)).toEqual({ turns: [], limits: null, ticketsLeft: null });
+    expect(readChatHistory({ turns: "x", limits: [], tickets_left: "4" })).toEqual({ turns: [], limits: null, ticketsLeft: null });
+  });
+
+  it("reads limits, and knows the day is used up when used reaches the cap", () => {
+    expect(readChatLimits({ used: 30, cap: 30 })?.full).toBe(true);
+    expect(readChatLimits({ used: 3, cap: 0 })).toEqual({ used: 3, cap: null, resetsAt: null, full: false });
+    expect(readChatLimits(null)).toBeNull();
+  });
+
+  it("reads a question's 200, and a 200 with nothing readable in it as no turn", () => {
+    const sent = readChatSent({ turn: turnRaw(), limits: { used: 8, cap: 30 }, replayed: false });
+    expect(sent.turn?.key).toBe(CID);
+    expect(sent.limits?.used).toBe(8);
+    expect(readChatSent({})).toEqual({ turn: null, limits: null });
+  });
+
+  it("always has a receipt for a report's 200, and never makes up a reference", () => {
+    const full = readChatReported({
+      turn: { id: "r1", client_id: "cr", kind: "report", question: { text: "Sheet galat" }, ticket: { ref: "A12-7F3K2Q" } },
+      tickets_left: 4,
+    }, "Sheet galat", "cr", 1);
+    expect(full.receipt).toMatchObject({ key: "cr", kind: "report", ref: "A12-7F3K2Q", text: "Sheet galat" });
+    expect(full.ticketsLeft).toBe(4);
+    // No turn: her words, no reference.
+    expect(readChatReported({}, "Sheet galat", "cr", 5).receipt).toEqual({
+      key: "cr", id: null, clientId: "cr", at: 5, kind: "report", text: "Sheet galat", answer: null, ref: null,
+      status: "done", fail: null, restored: false,
+    });
+    // A turn with no words and no client id: hers are used, and its reference kept.
+    const bare = readChatReported({ turn: { id: "r2", answer: { kind: "report", ticket: { ref: "A12-QQQQQQ" } } } }, "Sheet galat", "cr");
+    expect(bare.receipt).toMatchObject({ key: "cr", id: "r2", ref: "A12-QQQQQQ", text: "Sheet galat", kind: "report" });
+  });
+});
+
+describe("chat: replay by client id", () => {
+  const waiting = ex({ key: CID, id: null, clientId: CID, status: "waiting", answer: null });
+
+  it("answers the waiting exchange in place, keeping its key and its place", () => {
+    const before1 = ex({ key: "a", clientId: "a", id: "c_a" });
+    const after1 = ex({ key: "b", clientId: "b", id: "c_b" });
+    const turn = readChatTurn(turnRaw())!;
+    const next = mergeExchange([before1, waiting, after1], turn, CID);
+    expect(next.map((x) => x.key)).toEqual(["a", CID, "b"]);
+    expect(next[1]).toMatchObject({ status: "done", id: "c_3fa9c01b2e" });
+  });
+
+  it("never draws a replayed turn twice", () => {
+    const turn = readChatTurn(turnRaw())!;
+    const once = mergeExchange([waiting], turn, CID);
+    const twice = mergeExchange(once, turn, CID);
+    expect(twice).toHaveLength(1);
+    // The same turn already read back from history, with the waiting copy.
+    const both = mergeExchange([{ ...turn, restored: true }, waiting], turn, CID);
+    expect(both).toHaveLength(1);
+    expect(both[0].restored).toBe(true);
+  });
+
+  it("adds a turn it does not answer at the end", () => {
+    const other = readChatTurn(turnRaw({ id: "c_new", client_id: "cnew" }))!;
+    expect(mergeExchange([waiting], other).map((x) => x.key)).toEqual([CID, "cnew"]);
+  });
+
+  it("lays late history under this visit's exchanges, without drawing one twice", () => {
+    const stored = readChatTurn(turnRaw({ id: "c_old", client_id: "old" }), true)!;
+    const alsoMine = readChatTurn(turnRaw(), true)!;
+    expect(combineHistory([stored, alsoMine], [waiting]).map((x) => x.key)).toEqual(["old", CID]);
+    expect(combineHistory([stored], [])).toEqual([stored]);
+  });
+
+  it("re-sends a failed message with its client id only when the words are unchanged", () => {
+    const bound = { text: "Invoice wale mail ka kya hua?", clientId: CID };
+    expect(sameMessage("Invoice wale mail ka kya hua?", bound)).toBe(true);
+    expect(sameMessage("  Invoice wale mail ka kya hua?\n", bound)).toBe(true);
+    expect(sameMessage("Invoice wale mail ka kya hua", bound)).toBe(false);
+    expect(sameMessage("anything", null)).toBe(false);
+  });
+
+  it("makes a fresh UUID for every message", () => {
+    const ids = Array.from({ length: 50 }, newClientId);
+    expect(new Set(ids).size).toBe(50);
+    for (const id of ids) expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+
+  it("makes a UUID without randomUUID too (an insecure context)", () => {
+    const c = globalThis.crypto;
+    Object.defineProperty(c, "randomUUID", { value: undefined, configurable: true, writable: true });
+    try {
+      expect(newClientId()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    } finally {
+      delete (c as { randomUUID?: unknown }).randomUUID;
+    }
+    expect(typeof globalThis.crypto.randomUUID).toBe("function");
+  });
+});
+
+describe("chat: which past exchange is open on arrival", () => {
+  it("is the newest, only when she sent it today", () => {
+    const old = ex({ key: "old", at: new Date(2026, 11, 8, 9, 12).getTime() });
+    const today = ex({ key: "today", at: new Date(2026, 11, 9, 9, 12).getTime() });
+    expect(openOnArrival([old, today], CNOW)).toBe("today");
+    expect(openOnArrival([today, old], CNOW)).toBeNull();
+    expect(openOnArrival([old], CNOW)).toBeNull();
+  });
+
+  it("is nothing for an empty thread or a turn with no time", () => {
+    expect(openOnArrival([], CNOW)).toBeNull();
+    expect(openOnArrival([ex({ at: null })], CNOW)).toBeNull();
+  });
+
+  it("counts a report as an exchange", () => {
+    expect(openOnArrival([ex({ key: "r", kind: "report", answer: null, ref: "A12-7F3K2Q", at: CNOW.getTime() })], CNOW)).toBe("r");
+  });
+});
+
+describe("chat: a failed question, by code", () => {
+  const text = (e: unknown) => {
+    const f = chatAskFailure(e);
+    return f.kind === "fail" ? f.text : f.kind;
+  };
+
+  it("says the AI service is not responding for every model-side code", () => {
+    for (const code of ["model_failed", "model_paused", "offline"]) {
+      expect(text(coded(503, { code, message: "The model could not answer." }))).toBe(CHAT_FAIL_MODEL);
+    }
+  });
+
+  it("names a timeout, and says the server did not respond for a network drop or an uncoded failure", () => {
+    expect(text(new RequestTimeoutError(CHAT_CLIENT_TIMEOUT_MS))).toBe(CHAT_FAIL_TIMEOUT);
+    expect(text(new TypeError("Failed to fetch"))).toBe(CHAT_FAIL_SERVER);
+    expect(text(new ApiError("Request failed (502)", 502, null))).toBe(CHAT_FAIL_SERVER);
+    // An uncoded 404 (a backend without the route) is not quoted at her.
+    expect(text(new ApiError("Not Found", 404, { detail: "Not Found" }))).toBe(CHAT_FAIL_SERVER);
+    // FastAPI's own schema refusal is a frontend bug, not a sentence for her.
+    expect(text(new ApiError("Request failed", 422, { detail: [{ loc: ["body", "text"], msg: "x" }] }))).toBe(CHAT_FAIL_SERVER);
+  });
+
+  it("gives the sheet, a busy lock and an over-long message their own lines", () => {
+    expect(text(coded(503, { code: "sheet_unreachable" }))).toBe(CHAT_FAIL_SHEET);
+    expect(text(coded(409, { code: "busy" }))).toBe(CHAT_FAIL_BUSY);
+    expect(text(coded(422, { code: "too_long" }))).toBe(CHAT_FAIL_LONG);
+    expect(CHAT_FAIL_LONG).toBe("Not answered — it's longer than 1,000 characters. Shorten it and ask again.");
+  });
+
+  it("sends her to the head, and reads the status again, when Gmail or the sheet changed under it", () => {
+    for (const code of ["not_connected", "no_sheet", "sheet_layout"]) {
+      expect(chatAskFailure(coded(409, { code }))).toEqual({ kind: "fail", text: CHAT_FAIL_SETUP, setup: true });
+    }
+    expect(chatAskFailure(coded(409, { code: "busy" }))).toMatchObject({ setup: false });
+  });
+
+  it("is the day's limit on a 429, with when it resets, at the top level or inside `detail`", () => {
+    expect(chatAskFailure(coded(429, { code: "daily_cap", resets_at: "2026-12-09T18:30:00Z" })))
+      .toEqual({ kind: "limit", resetsAt: Date.parse("2026-12-09T18:30:00Z") });
+    expect(chatAskFailure(coded(429, { detail: { code: "daily_cap", resets_at: "2026-12-09T18:30:00Z" } })))
+      .toEqual({ kind: "limit", resetsAt: Date.parse("2026-12-09T18:30:00Z") });
+    expect(chatAskFailure(coded(429, {}))).toEqual({ kind: "limit", resetsAt: null });
+  });
+
+  it("is off only for a 403 coded off; any other 403 is a failure like the rest", () => {
+    expect(chatAskFailure(coded(403, { code: "off", message: "Chat is not switched on for this account." }))).toEqual({ kind: "off" });
+    expect(text(coded(403, { code: "scope", message: "This account can only use GEO." })))
+      .toBe("Not answered — This account can only use GEO. Nothing here is a partial answer.");
+  });
+
+  it("quotes a coded refusal it has no line for, in its own words", () => {
+    expect(text(coded(400, { code: "new_thing", message: "Something new happened." })))
+      .toBe("Not answered — Something new happened. Nothing here is a partial answer.");
+    expect(text(coded(400, { detail: { code: "new_thing", message: "Inside detail." } })))
+      .toBe("Not answered — Inside detail. Nothing here is a partial answer.");
+    expect(text(coded(400, { code: "new_thing" }))).toBe(CHAT_FAIL_SERVER);
+  });
+});
+
+describe("chat: a failed report, by code", () => {
+  const text = (e: unknown) => {
+    const f = chatReportFailure(e);
+    return f.kind === "fail" ? f.text : f.kind;
+  };
+
+  it("keeps her words and says why, for every failure", () => {
+    expect(text(coded(502, { code: "ticket_not_saved", message: "The report could not be saved, so the team has not been told. Please try again." })))
+      .toBe("Not sent — the report couldn't be saved, so the team hasn't been told. Your message is still here; send it again.");
+    expect(text(new TypeError("Failed to fetch")))
+      .toBe("Not sent — the server didn't respond. Your message is still here; send it again.");
+    expect(text(new RequestTimeoutError(90_000)))
+      .toBe("Not sent — the server didn't respond. Your message is still here; send it again.");
+    expect(text(coded(422, { code: "too_long" })))
+      .toBe("Not sent — it's longer than 1,000 characters. Your message is still here; send it again.");
+    expect(text(coded(400, { code: "x", message: "The team inbox is full." })))
+      .toBe("Not sent — The team inbox is full. Your message is still here; send it again.");
+  });
+
+  it("is the report limit on a 429 or `ticket_cap`, and never asks her to resend while switched off", () => {
+    expect(chatReportFailure(coded(429, { code: "ticket_cap" }))).toEqual({ kind: "limit" });
+    expect(chatReportFailure(coded(429, {}))).toEqual({ kind: "limit" });
+    expect(text(coded(403, { code: "off" }))).toBe(CHAT_REPORT_OFF);
+    expect(CHAT_REPORT_OFF).not.toContain("send it again");
+  });
+
+  it("says what failed when clearing did not happen", () => {
+    expect(chatClearFail(new TypeError("Failed to fetch"))).toBe("Nothing was cleared — the server didn't respond.");
+    expect(chatClearFail(coded(503, { code: "x", message: "Try in a minute." }))).toBe("Nothing was cleared — Try in a minute.");
+  });
+});
+
+describe("chat: the answer text", () => {
+  const cites = [cite(1), cite(2)];
+  const flat = (b: ChatBlock) => (b.list ? b.items.flat() : b.parts)
+    .map((p) => ("cite" in p ? `{${p.cite.n}}` : p.text)).join("");
+
+  it("splits paragraphs on blank lines and turns markers into citations; the first block is the verdict", () => {
+    const blocks = chatBlocks("Priya ne invoice bheja tha. [1]\n\nReminder bhi aaya [2].", cites);
+    expect(blocks.map(flat)).toEqual(["Priya ne invoice bheja tha. {1}", "Reminder bhi aaya {2}."]);
+    expect(chatCitesResolved(blocks)).toBe(true);
+  });
+
+  it("drops a marker with no citation, with the space before it", () => {
+    expect(chatParts("Due on Friday [9].", cites)).toEqual([{ text: "Due on Friday." }]);
+    expect(chatParts("Due [9] on Friday", cites)).toEqual([{ text: "Due on Friday" }]);
+    expect(chatCitesResolved(chatBlocks("Nothing cited [7].", cites))).toBe(false);
+  });
+
+  it("draws `- `, `• ` and `1. ` lines as lists, inside or after a paragraph", () => {
+    const blocks = chatBlocks("Do kaam overdue hain:\n- Rahul ko quote [1]\n• GST filing [2]\n\n1. Pehla\n2. Doosra", cites);
+    expect(blocks.map((b) => b.list)).toEqual([false, true, true]);
+    expect(blocks.map(flat)).toEqual(["Do kaam overdue hain:", "Rahul ko quote {1}GST filing {2}", "PehlaDoosra"]);
+  });
+
+  it("keeps HTML, markdown links and long bracketed numbers as the text they are", () => {
+    const blocks = chatBlocks("<b>Paid</b> [click](https://evil.example) in [2024]", cites);
+    expect(blocks.map(flat)).toEqual(["<b>Paid</b> [click](https://evil.example) in [2024]"]);
+  });
+
+  it("cuts a long answer at a block boundary, never below the verdict, and not at all when it fits", () => {
+    const para = (k: number) => "x".repeat(k);
+    expect(chatCut(chatBlocks(`${para(100)}\n\n${para(100)}`, []))).toBe(2);
+    expect(chatCut(chatBlocks(`${para(300)}\n\n${para(250)}\n\n${para(200)}\n\n${para(10)}`, []))).toBe(2);
+    expect(chatCut(chatBlocks(`${para(900)}\n\n${para(10)}`, []))).toBe(1);
+    expect(chatCut([])).toBe(0);
+  });
+
+  it("reads Devanagari with a Hindi voice and leaves Roman Hinglish alone", () => {
+    expect(chatLang("आज तीन काम हैं")).toBe("hi");
+    expect(chatLang("Aaj teen kaam hain")).toBeUndefined();
+  });
+});
+
+describe("chat: the lines around an answer", () => {
+  it("dates an email as Today, Yesterday, Dec 3, or with the year when it is another one", () => {
+    expect(citeDay("2026-12-09", CNOW)).toBe("Today");
+    expect(citeDay("2026-12-08", CNOW)).toBe("Yesterday");
+    expect(citeDay("2026-12-03", CNOW)).toBe("Dec 3");
+    expect(citeDay("2025-12-03", CNOW)).toBe("Dec 3, 2025");
+    expect(citeDay(null, CNOW)).toBeNull();
+    expect(citeDay("soon", CNOW)).toBeNull();
+  });
+
+  it("writes an email line as sender · subject · date, with (no subject) for an empty one", () => {
+    expect(citeLine(cite(1), CNOW)).toBe("Priya Sharma · Subject 1 · Dec 3");
+    expect(citeLine(cite(1, { title: "", from: "", date: null }), CNOW)).toBe("(no subject)");
+    expect(chatFrom(1)).toBe("From 1 email");
+    expect(chatFrom(2)).toBe("From 2 emails");
+    expect(chatMore(1)).toBe("Show 1 more email");
+    expect(chatMore(4)).toBe("Show 4 more emails");
+  });
+
+  it("says how fresh the mail was, and when a restored exchange was asked", () => {
+    expect(chatAsOf(dec(9, 14, 5), CNOW)).toBe("From mail read up to 14:05");
+    expect(chatAsOf(dec(8, 14, 5), CNOW)).toBe("From mail read up to 14:05 yesterday");
+    expect(chatAsOf(null, CNOW)).toBeNull();
+    expect(chatAskedAsOf(new Date(2026, 11, 9, 9, 12).getTime(), dec(9, 9, 10), CNOW))
+      .toBe("Asked today at 09:12. From mail read up to 09:10.");
+    expect(chatAskedAsOf(new Date(2026, 11, 8, 9, 12).getTime(), null, CNOW)).toBe("Asked yesterday at 09:12.");
+    expect(chatAskedAsOf(new Date(2026, 11, 3, 9, 12).getTime(), null, CNOW)).toBe("Asked Dec 3 at 09:12.");
+    expect(chatAskedAsOf(null, null, CNOW)).toBeNull();
+  });
+
+  it("states the real window a not-found searched, never the whole inbox's count", () => {
+    const scope = readChatTurn(turnRaw())!.answer!.scope;
+    expect(chatScopeLine(scope, CNOW))
+      .toBe("Searched your newest 400 emails (since Dec 6) and your top 200 of 685 open conversations.");
+    const base = { asOf: null, rows: null, since: null, openSeen: null, openTotal: null, reading: false };
+    expect(chatScopeLine({ ...base, rows: 400 }, CNOW)).toBe("Searched your newest 400 emails.");
+    expect(chatScopeLine({ ...base, openSeen: 43, openTotal: 43 }, CNOW)).toBe("Searched your top 43 open conversations.");
+    expect(chatScopeLine({ ...base, openSeen: 1 }, CNOW)).toBe("Searched your top 1 open conversation.");
+    expect(chatScopeLine({ ...base, rows: 0, openSeen: 0 }, CNOW)).toBeNull();
+    expect(chatScopeLine(null, CNOW)).toBeNull();
+  });
+
+  it("counts what sits behind the earlier fold", () => {
+    expect(chatEarlier([ex()])).toBe("1 earlier question");
+    expect(chatEarlier([ex(), ex({ key: "b" })])).toBe("2 earlier questions");
+    expect(chatEarlier([ex({ kind: "report" })])).toBe("1 earlier report");
+    expect(chatEarlier([ex(), ex({ key: "b", kind: "report" })])).toBe("2 earlier questions and reports");
+  });
+
+  it("tells the clear dialog how many it deletes, and that reports stay with the team", () => {
+    expect(chatClearBody(6)).toBe("This deletes all 6 questions and answers here, for good. Problems you sent to the team stay with the team.");
+    expect(chatClearBody(1)).toBe("This deletes the question and answer here, for good. Problems you sent to the team stay with the team.");
+    expect(storedCount([ex(), ex({ key: "w", id: null, status: "waiting" }), ex({ key: "f", id: null, status: "failed" })])).toBe(1);
+  });
+
+  it("announces only short sentences", () => {
+    expect(chatLive(ex({ status: "waiting" }))).toBe(CHAT_LIVE_READING);
+    expect(chatLive(ex({ status: "failed", fail: CHAT_FAIL_MODEL }))).toBe(CHAT_FAIL_MODEL);
+    expect(chatLive(ex())).toBe("Answered.");
+    expect(chatLive(ex({ answer: { kind: "answer", text: "", cites: [cite(1), cite(2)], scope: null } }))).toBe("Answered, from 2 emails.");
+    expect(chatLive(ex({ answer: { kind: "not_found", text: "", cites: [], scope: null } }))).toBe("Answered: nothing found in your mail.");
+    expect(chatLive(ex({ kind: "report", answer: null, ref: "A12-7F3K2Q" }))).toBe("Sent to the team. Reference A12-7F3K2Q.");
+    expect(chatLive(ex({ kind: "report", answer: null, ref: null }))).toBe("Sent to the team.");
+  });
+
+  it("offers a report only on a finished ticket_offer answer", () => {
+    expect(offersReport(ex({ answer: { kind: "ticket_offer", text: "", cites: [], scope: null } }))).toBe(true);
+    expect(offersReport(ex({ answer: { kind: "out_of_scope", text: "", cites: [], scope: null } }))).toBe(false);
+    expect(offersReport(ex({ status: "waiting", answer: { kind: "ticket_offer", text: "", cites: [], scope: null } }))).toBe(false);
+  });
+});
+
+describe("chat: limits", () => {
+  const RESET = Date.parse("2026-12-09T18:30:00Z");
+
+  it("counts questions left from the day's limits, the status cap standing in until they load", () => {
+    expect(asksLeft({ used: 27, cap: 30, resetsAt: RESET, full: false }, null, new Date(RESET - 1))).toBe(3);
+    expect(asksLeft({ used: 7, cap: null, resetsAt: null, full: false }, 30)).toBe(23);
+    expect(asksLeft(NO_CHAT_LIMITS, 30)).toBeNull();
+    expect(asksLeft({ used: 40, cap: 30, resetsAt: null, full: false }, null)).toBe(0);
+  });
+
+  it("is used up after a 429 until the day turns over", () => {
+    const full = chatLimitsFull(NO_CHAT_LIMITS, 30, RESET);
+    expect(full).toEqual({ used: 30, cap: 30, resetsAt: RESET, full: true });
+    expect(asksLeft(full, 30, new Date(RESET - 1))).toBe(0);
+    expect(asksLeft(full, 30, new Date(RESET))).toBe(30);
+    expect(asksLeft(chatLimitsFull(NO_CHAT_LIMITS, null, null), null)).toBe(0);
+  });
+
+  it("says the limit with the number when it is known", () => {
+    expect(chatLimit(30)).toBe("You've asked 30 questions today, the most for one day. Ask again tomorrow; reporting a problem still works.");
+    expect(chatLimit(null)).toBe("You've asked the most questions for one day. Ask again tomorrow; reporting a problem still works.");
+    expect(chatReportLimit(5)).toBe("You've sent 5 reports today, the most for one day. You can send more tomorrow.");
+    expect(chatReportLimit(null)).toBe("You've sent the most reports for one day. You can send more tomorrow.");
+  });
+
+  it("shows the quiet count only from 1 to 3 left", () => {
+    expect(chatLeft(4)).toBeNull();
+    expect(chatLeft(3)).toBe("3 questions left today.");
+    expect(chatLeft(1)).toBe("1 question left today.");
+    expect(chatLeft(0)).toBeNull();
+    expect(chatLeft(null)).toBeNull();
+  });
+
+  it("counts characters only within 50 of the cap, as a person counts them", () => {
+    expect(chatCharsLeft("x".repeat(949))).toBeNull();
+    expect(chatCharsLeft("x".repeat(950))).toBe("50 characters left");
+    expect(chatCharsLeft("x".repeat(999))).toBe("1 character left");
+    expect(chatCharsLeft("😀".repeat(960))).toBe("40 characters left");
+    expect(chatTextOk("   ")).toBe(false);
+    expect(chatTextOk(` ${"x".repeat(CHAT_MAX_CHARS)} `)).toBe(true);
+    expect(chatTextOk("x".repeat(CHAT_MAX_CHARS + 1))).toBe(false);
+  });
+
+  it("gives up 5 seconds after the server's 28-second budget", () => {
+    expect(CHAT_CLIENT_TIMEOUT_MS).toBe(33_000);
+  });
+});
+
+describe("chat: the words", () => {
+  it("are the spec's", () => {
+    expect(CHAT_TITLE).toBe("Ask about your mail");
+    expect(CHAT_STORY).toBe("Answers come from your own mail and sheet, with a link to every email used. The agent can't change your sheet yet.");
+    expect(CHAT_STARTERS).toEqual(["Aaj kya karna chahiye?", "Is hafte kaun se kaam overdue hain?", "Who is waiting on a reply from me?"]);
+    expect(CHAT_PAUSED).toBe("Answers are paused while the AI service is away. Reporting a problem still works.");
+    expect(CHAT_REPORT_HELP).toBe("The team that runs Inbox Triage gets this, with your email address. The agent can't change your sheet yet, so a person looks at it.");
+    expect(CHAT_SENT_BODY).toBe("Nothing in your sheet has changed — the agent can't edit it yet. A person on the team looks at this next.");
+  });
+
+  it("never tell her something was fixed, submitted or logged", () => {
+    const all = [CHAT_STORY, CHAT_PAUSED, CHAT_REPORT_HELP, CHAT_SENT_BODY, CHAT_FAIL_MODEL, CHAT_FAIL_SETUP].join(" ").toLowerCase();
+    for (const word of ["fixed", "submitted", "logged"]) expect(all).not.toContain(word);
+  });
+});
+
+describe("chat: Disconnect says the history goes too, only while chat is on", () => {
+  const A = "ceo@example.com";
+
+  it("names her questions and answers when chat is on", () => {
+    expect(disconnectRowText(A, true)).toBe("Stops reading ceo@example.com, deletes the stored rows, your questions and answers, and this workspace's copy of your Google permission, and asks Google to remove the permission too. Your sheet is not touched.");
+    expect(disconnectDialogText(A, true)).toBe("The agent stops reading ceo@example.com and forgets what it read: the stored rows, your questions and answers, and this workspace's copy of your Google permission are deleted, and Google is asked to remove the permission. Problems you sent to the team stay with the team. Your sheet is untouched — every row already written stays, and so do your Status and Notes.");
+  });
+
+  it("reads exactly as before chat when it is off", () => {
+    expect(disconnectRowText(A, false)).toBe("Stops reading ceo@example.com, deletes the stored rows and this workspace's copy of your Google permission, and asks Google to remove the permission too. Your sheet is not touched.");
+    expect(disconnectDialogText(A, false)).toBe("The agent stops reading ceo@example.com and forgets what it read: the stored rows and this workspace's copy of your Google permission are deleted, and Google is asked to remove the permission. Your sheet is untouched — every row already written stays, and so do your Status and Notes.");
+  });
+});
+
+describe("chat: what the band never does", () => {
+  const src = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
+  /** The code alone: the files' own comments say what they never do. */
+  const code = (rel: string) => src(rel).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+
+  it("never touches localStorage or sessionStorage: answers quote her mail", () => {
+    for (const file of ["./InboxChat.tsx", "./inbox.ts"]) {
+      expect(code(file)).not.toMatch(/localStorage|sessionStorage|indexedDB/);
+    }
+  });
+
+  it("never builds a mail link and never renders HTML", () => {
+    expect(code("./InboxChat.tsx")).not.toMatch(/mail\.google\.com|dangerouslySetInnerHTML/);
+  });
+
+  it("is never red: no alarm colour in its styles and no error tone in its toasts", () => {
+    const rules = code("../../../app/agenthub.css").split("\n").filter((l) => l.includes(".inbox .mailask"));
+    expect(rules.length).toBeGreaterThan(10);
+    for (const line of rules) expect(line).not.toMatch(/--gap|--proxy|is-bad/);
+    expect(code("./InboxChat.tsx")).not.toMatch(/"error"\)|is-bad/);
+  });
+
+  it("never borrows a block class another stylesheet already owns", () => {
+    // `.ask` is the admin inbox row in hub-live.css (a two-column grid with a rule and a
+    // left mark); the band first shipped under that name and laid itself out as one.
+    expect(code("./InboxChat.tsx")).toContain('className="band mailask"');
+    const sheets = readdirSync(new URL("../../../app/", import.meta.url)).filter((f) => f.endsWith(".css") && f !== "agenthub.css");
+    expect(sheets).toContain("hub-live.css");
+    for (const sheet of sheets) expect(code(`../../../app/${sheet}`)).not.toMatch(/\.mailask\b/);
   });
 });

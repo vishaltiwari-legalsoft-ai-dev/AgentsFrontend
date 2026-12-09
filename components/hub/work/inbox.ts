@@ -20,6 +20,8 @@
 import type {
   InboxProfileReason, InboxProfileState, InboxSheetCheck, InboxStatus, InboxTabChoice, InboxTabState,
 } from "@/lib/api";
+// Relative, not `@/`: vitest has no alias, and this import is not type-only.
+import { apiBody, apiCode, apiStatus, isTimeoutError } from "../../../lib/api";
 import { ago, clock, until } from "../format";
 import { Cap, n, word } from "../model";
 
@@ -1459,4 +1461,744 @@ export function exampleLine(subjects: unknown): string | null {
     .slice(0, 3)
     .map((s) => `“${cut(s)}”`);
   return shown.length ? `For example: ${shown.join(", ")}` : null;
+}
+
+/* ================================================================ chat == */
+
+/* "Ask about your mail" (a12 chat P1). She asks about her own mail and work
+ * and gets a short answer with the emails behind it; if something in the
+ * sheet looks wrong she hands it to a person. The words and states are the UX
+ * spec's (`ux-chat.md`); the data is `api-contract.md` as amended by
+ * `decisions.md`, which wins where the two differ.
+ *
+ * House rules, as for the work tabs: every field is read with a default (this
+ * page deploys ahead of the backend), and nothing in the band is red. Three of
+ * its own: the panel never builds a mail link (it uses the server's `url`,
+ * and only an https one); answer text is plain text, never HTML or markdown,
+ * because it quotes other people's mail; and nothing is written to
+ * localStorage or sessionStorage. */
+
+/** Her message, after trimming: 1 to 1000 characters (the contract). */
+export const CHAT_MAX_CHARS = 1000;
+/** The server answers within 28 s; the client gives up 5 s after that. A
+ *  retry sends the same client id, so an answer the server finished and
+ *  stored after the client gave up is replayed, not asked and counted twice. */
+export const CHAT_SERVER_BUDGET_MS = 28_000;
+export const CHAT_CLIENT_TIMEOUT_MS = CHAT_SERVER_BUDGET_MS + 5_000;
+/** "Still reading…" replaces "Reading your mail…" after this long, once. */
+export const CHAT_SLOW_MS = 8_000;
+/** History says it is loading only after this long, so a fast read never
+ *  flashes a loading line. */
+export const CHAT_HISTORY_QUIET_MS = 400;
+/** Email lines shown before "Show N more emails". */
+export const CHAT_CITES_SHOWN = 5;
+/** A long answer is cut at a block boundary near here. */
+export const CHAT_CUT_CHARS = 600;
+const CHAT_CHARS_WARN = 50;
+const CHAT_LEFT_WARN = 3;
+
+export const CHAT_TITLE = "Ask about your mail";
+export const CHAT_STORY =
+  "Answers come from your own mail and sheet, with a link to every email used. The agent can't change your sheet yet.";
+export const CHAT_READING =
+  "Still reading your last 90 days, so answers may miss older mail until that finishes.";
+/** Content, not chrome: two in Hinglish and one in English, so they show she
+ *  can write the way she talks. Each is sent exactly as if typed. */
+export const CHAT_STARTERS: readonly string[] = [
+  "Aaj kya karna chahiye?", "Is hafte kaun se kaam overdue hain?", "Who is waiting on a reply from me?",
+];
+export const CHAT_INPUT_LABEL = "Your question";
+export const CHAT_PLACEHOLDER = "Ask in English, Hindi or Hinglish";
+export const CHAT_ASK = "Ask";
+export const CHAT_ASK_BUSY = "Reading…";
+export const CHAT_REPORT_OPEN = "Report a problem";
+export const CHAT_WAIT = "Reading your mail…";
+export const CHAT_WAIT_LONG = "Still reading. Most answers take up to 15 seconds.";
+export const CHAT_CITES_LABEL = "Emails this answer used";
+export const CHAT_CITE_SR = "(opens in Gmail)";
+export const CHAT_NO_SUBJECT = "(no subject)";
+export const CHAT_PARTIAL = "Older mail is still being read, so this may be incomplete.";
+export const CHAT_NOT_FOUND_TIP = "Try the sender's name, or a word from the subject.";
+export const CHAT_SHOW_ALL = "Show the whole answer";
+export const CHAT_SHOW_LESS = "Show less";
+export const CHAT_SHOW_FEWER = "Show fewer";
+export const CHAT_OFFER_REPORT = "Report this to the team";
+export const CHAT_ASK_AGAIN = "Ask again";
+export const CHAT_FAIL_MODEL =
+  "Not answered — the AI service isn't responding right now. Nothing here is a partial answer. Try again in a few minutes.";
+export const CHAT_FAIL_SERVER = "Not answered — the server didn't respond. Nothing here is a partial answer.";
+export const CHAT_FAIL_TIMEOUT = "Not answered — it took too long. Nothing here is a partial answer.";
+/* The next four answer contract codes the UX spec has no line for. */
+export const CHAT_FAIL_SHEET =
+  "Not answered — your sheet couldn't be read just now. Nothing here is a partial answer. Try again in a few minutes.";
+export const CHAT_FAIL_BUSY = "Not answered — your last question is still being answered. Try again in a moment.";
+export const CHAT_FAIL_SETUP =
+  "Not answered — the agent can't read your mail or sheet right now. The top of this page says what to fix.";
+export const CHAT_FAIL_LONG =
+  `Not answered — it's longer than ${n(CHAT_MAX_CHARS)} characters. Shorten it and ask again.`;
+export const CHAT_PAUSED = "Answers are paused while the AI service is away. Reporting a problem still works.";
+export const CHAT_OFF_TOAST = "Asking was switched off for your account, so that question wasn't answered.";
+export const CHAT_REPORT_LABEL = "What's wrong?";
+export const CHAT_REPORT_PLACEHOLDER = "e.g. Upcoming mein done cheezein dikh rahi hain";
+export const CHAT_REPORT_HELP =
+  "The team that runs Inbox Triage gets this, with your email address. The agent can't change your sheet yet, so a person looks at it.";
+export const CHAT_REPORT_SEND = "Send to the team";
+export const CHAT_REPORT_SENDING = "Sending…";
+export const CHAT_REPORT_CANCEL = "Cancel";
+export const CHAT_SENT_TAG = "Sent to the team";
+export const CHAT_SENT_BODY =
+  "Nothing in your sheet has changed — the agent can't edit it yet. A person on the team looks at this next.";
+/** "Network or 5xx" when nothing better came back. */
+export const CHAT_NO_ANSWER = "the server didn't respond";
+export const CHAT_HISTORY_LOADING = "Loading your earlier questions";
+export const CHAT_HISTORY_FAIL = "Your earlier questions couldn't be loaded. New questions still work.";
+export const CHAT_HISTORY_RETRY = "Try again";
+export const CHAT_CLEAR = "Clear history";
+export const CHAT_CLEAR_TITLE = "Clear your questions?";
+export const CHAT_CLEAR_KEEP = "Keep them";
+export const CHAT_CLEAR_GO = "Clear";
+export const CHAT_CLEAR_BUSY = "Clearing…";
+export const CHAT_CLEARED_TOAST = "Your questions were cleared.";
+export const CHAT_LIVE_READING = "Reading your mail.";
+
+/* ------------------------------------------------------ when it is drawn -- */
+
+const chatSwitch = (s: InboxStatus): Record<string, unknown> | null => obj(s.chat);
+
+/** Switched on for her. Absent, `null`, `"off"` or any state this build does
+ *  not know is off. */
+export const chatOn = (s: InboxStatus): boolean => chatSwitch(s)?.state === "on";
+
+/** Questions a day, as the status says; `null` when it says nothing. */
+export function chatCap(s: InboxStatus): number | null {
+  const cap = num(chatSwitch(s)?.cap);
+  return cap !== null && cap >= 1 ? Math.floor(cap) : null;
+}
+
+/** Whether the band is drawn: switched on, and her mail read at least once
+ *  with Gmail connected and the sheet writable. In every other state the
+ *  head already names the one fix, and a chat over no fresh mail would answer
+ *  from stale data. A running 90-day read, a paused AI service and a failed
+ *  last read all keep it (each says so in its own way). */
+export const drawChat = (s: InboxStatus): boolean => s.enabled && chatOn(s) && hasRead(s);
+/* ------------------------------------------------------ reading the wire -- */
+
+export interface ChatCite {
+  n: number;
+  /** The server's link to the email, or `null` when it sent no https one. */
+  url: string | null;
+  from: string;
+  title: string;
+  /** `YYYY-MM-DD`, or `null`. */
+  date: string | null;
+}
+
+/** What one answer actually searched (decisions.md §5). */
+export interface ChatScope {
+  /** The last successful read of her mail the answer used (ISO). */
+  asOf: string | null;
+  rows: number | null;
+  since: string | null;
+  openSeen: number | null;
+  openTotal: number | null;
+  /** The first 90-day read was still running when it answered. */
+  reading: boolean;
+}
+
+export interface ChatAnswer {
+  /** As sent; an unknown kind is drawn as plain text with its citations. */
+  kind: string;
+  text: string;
+  cites: ChatCite[];
+  scope: ChatScope | null;
+}
+
+/** One exchange in the thread: a question and its answer, or a report and
+ *  its receipt. */
+export interface ChatExchange {
+  /** Stable for the life of the exchange (its client id, else its id), so a
+   *  reply landing on it does not remount it. */
+  key: string;
+  /** The server's turn id; `null` until the server has stored it. */
+  id: string | null;
+  clientId: string | null;
+  /** When she sent it (ms), or `null`. */
+  at: number | null;
+  kind: "question" | "report";
+  /** Her words, exactly. */
+  text: string;
+  answer: ChatAnswer | null;
+  /** A report's reference, shown verbatim. */
+  ref: string | null;
+  /** Local only: everything the server returned is `done`. */
+  status: "done" | "waiting" | "failed";
+  /** The failure line, while `failed`. */
+  fail: string | null;
+  /** Read from history on arrival, not sent in this visit. */
+  restored: boolean;
+}
+
+/** Only an https link is followed; anything else draws the line as text. */
+const httpsOnly = (v: unknown): string | null => {
+  const s = strOf(v).trim();
+  if (!s) return null;
+  try {
+    return new URL(s).protocol === "https:" ? s : null;
+  } catch {
+    return null;
+  }
+};
+
+const count = (v: unknown): number | null => {
+  const c = num(v);
+  return c !== null && c >= 0 ? Math.floor(c) : null;
+};
+
+function readCite(v: unknown, i: number): ChatCite | null {
+  const o = obj(v);
+  if (!o) return null;
+  const at = num(o.n);
+  const date = strOf(o.date);
+  return {
+    n: at !== null && at >= 1 ? Math.floor(at) : i + 1,
+    // `url` per decisions.md §4; `link` is api-contract.md's name for it.
+    url: httpsOnly(o.url) ?? httpsOnly(o.link),
+    from: cleanTabText(strOf(o.from)),
+    title: cleanTabText(strOf(o.title)),
+    date: /^\d{4}-\d{2}-\d{2}/.test(date) ? date.slice(0, 10) : null,
+  };
+}
+
+function readScope(v: unknown): ChatScope | null {
+  const o = obj(v);
+  if (!o) return null;
+  const since = strOf(o.rows_since).trim();
+  return {
+    asOf: stamp(o.as_of) === null ? null : strOf(o.as_of),
+    rows: count(o.rows_searched),
+    since: since && localDate(since) ? since : null,
+    openSeen: count(o.open_seen),
+    openTotal: count(o.open_total),
+    reading: o.backfill_running === true,
+  };
+}
+
+/** One turn off the wire, or `null` when it is not one (no id, no words, or
+ *  a question with no answer, which the server never stores). A report is a
+ *  turn whose own `kind`, or its answer's, is `"report"`; its reference is
+ *  read from the answer's `ticket` or the turn's. */
+export function readChatTurn(raw: unknown, restored = false): ChatExchange | null {
+  const o = obj(raw);
+  if (!o) return null;
+  const id = strOf(o.id) || null;
+  const clientId = strOf(o.client_id) || null;
+  const key = clientId ?? id;
+  const text = strOf(obj(o.question)?.text);
+  if (!key || !text.trim()) return null;
+  const a = obj(o.answer);
+  const report = o.kind === "report" || a?.kind === "report";
+  if (!report && !a) return null;
+  const ticket = obj(a?.ticket) ?? obj(o.ticket);
+  const answer: ChatAnswer | null = a && !report ? {
+    kind: strOf(a.kind) || "answer",
+    text: strOf(a.text),
+    cites: (Array.isArray(a.citations) ? a.citations : [])
+      .map(readCite)
+      .filter((c): c is ChatCite => c !== null),
+    scope: readScope(a.scope),
+  } : null;
+  return {
+    key, id, clientId,
+    at: stamp(o.at),
+    kind: report ? "report" : "question",
+    text,
+    answer,
+    ref: strOf(ticket?.ref).trim() || null,
+    status: "done",
+    fail: null,
+    restored,
+  };
+}
+
+export interface ChatLimits {
+  used: number | null;
+  cap: number | null;
+  /** When the day's count starts again (ms), or `null`. */
+  resetsAt: number | null;
+  /** The server said the day's questions are used up. */
+  full: boolean;
+}
+
+export const NO_CHAT_LIMITS: ChatLimits = { used: null, cap: null, resetsAt: null, full: false };
+
+/** `null` when the reply carried no `limits` object: keep what is known. */
+export function readChatLimits(raw: unknown): ChatLimits | null {
+  const o = obj(raw);
+  if (!o) return null;
+  const used = count(o.used);
+  const capRaw = count(o.cap);
+  const cap = capRaw !== null && capRaw >= 1 ? capRaw : null;
+  return { used, cap, resetsAt: stamp(o.resets_at), full: used !== null && cap !== null && used >= cap };
+}
+
+export interface ChatHistoryRead {
+  turns: ChatExchange[];
+  limits: ChatLimits | null;
+  ticketsLeft: number | null;
+}
+
+export function readChatHistory(raw: unknown): ChatHistoryRead {
+  const o = obj(raw);
+  const list = Array.isArray(o?.turns) ? o.turns : [];
+  return {
+    turns: list.map((t) => readChatTurn(t, true)).filter((t): t is ChatExchange => t !== null),
+    limits: readChatLimits(o?.limits),
+    ticketsLeft: count(o?.tickets_left),
+  };
+}
+
+/** A question's 200: the answered turn (`null` when unreadable) and the
+ *  day's count. */
+export function readChatSent(raw: unknown): { turn: ChatExchange | null; limits: ChatLimits | null } {
+  const o = obj(raw);
+  return { turn: readChatTurn(o?.turn), limits: readChatLimits(o?.limits) };
+}
+
+/** A report's 200. A 200 means it was saved, so there is always a receipt:
+ *  the server's turn when it sent a readable one, else her words with no
+ *  reference, because a reference is never made up here. */
+export function readChatReported(
+  raw: unknown, text: string, clientId: string, now = Date.now(),
+): { receipt: ChatExchange; ticketsLeft: number | null } {
+  const o = obj(raw);
+  const turn = obj(o?.turn);
+  const said = strOf(obj(turn?.question)?.text).trim() !== "";
+  const read = turn
+    ? readChatTurn({ ...turn, kind: "report", client_id: strOf(turn.client_id) || clientId, question: said ? turn.question : { text } })
+    : null;
+  return {
+    receipt: read ?? {
+      key: clientId, id: null, clientId, at: now, kind: "report", text, answer: null, ref: null,
+      status: "done", fail: null, restored: false,
+    },
+    ticketsLeft: count(o?.tickets_left),
+  };
+}
+
+/* ------------------------------------------------- the thread, in order -- */
+
+/** Lays a server turn onto the thread. It takes the place of the exchange it
+ *  answers (`localKey`, or the same client id: a reply, or a replay of a turn
+ *  already stored) and keeps that exchange's key, so it is answered in place.
+ *  No turn is ever drawn twice; anything else is added at the end. */
+export function mergeExchange(thread: ChatExchange[], ex: ChatExchange, localKey: string | null = null): ChatExchange[] {
+  const same = (x: ChatExchange): boolean =>
+    (localKey !== null && x.key === localKey)
+    || (ex.clientId !== null && x.clientId === ex.clientId)
+    || (ex.id !== null && x.id === ex.id);
+  const at = thread.findIndex(same);
+  if (at < 0) return [...thread, ex];
+  const kept: ChatExchange = { ...ex, key: thread[at].key, restored: thread[at].restored };
+  return thread.flatMap((x, i) => (i === at ? [kept] : same(x) ? [] : [x]));
+}
+
+/** History that lands after she has already sent something: the stored turns
+ *  first, without any this visit already shows. */
+export function combineHistory(history: ChatExchange[], session: ChatExchange[]): ChatExchange[] {
+  const mine = new Set(session.flatMap((x) => [x.clientId, x.id]).filter((v): v is string => v !== null));
+  const dup = (h: ChatExchange) => (h.clientId !== null && mine.has(h.clientId)) || (h.id !== null && mine.has(h.id));
+  return [...history.filter((h) => !dup(h)), ...session];
+}
+
+/** Which past exchange is open on arrival: only the newest, and only if she
+ *  sent it today in her browser's date. Yesterday's answer to "what should I
+ *  do today?" must not greet her open, looking current. */
+export function openOnArrival(turns: ChatExchange[], now = new Date()): string | null {
+  const last = turns[turns.length - 1];
+  if (!last || last.at === null) return null;
+  return dayOffset(last.at, now) === 0 ? last.key : null;
+}
+
+/** A failed message whose words are back in the box. Sent again unchanged,
+ *  it keeps its client id (the retry is a replay); edited, it is a new one. */
+export interface BoundText {
+  text: string;
+  clientId: string;
+}
+
+export const sameMessage = (text: string, bound: BoundText | null): boolean =>
+  bound !== null && text.trim() === bound.text;
+
+/** A UUID, made once per typed message. */
+export function newClientId(): string {
+  const c = globalThis.crypto;
+  if (typeof c.randomUUID === "function") return c.randomUUID();
+  const b = c.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/** Sendable: 1 to `CHAT_MAX_CHARS` characters once trimmed. */
+export function chatTextOk(text: string): boolean {
+  const len = charCount(text.trim());
+  return len > 0 && len <= CHAT_MAX_CHARS;
+}
+
+/** An answer that offers to hand the problem to the team. */
+export const offersReport = (ex: ChatExchange): boolean =>
+  ex.kind === "question" && ex.status === "done" && ex.answer?.kind === "ticket_offer";
+
+/** Turns the server holds, which "Clear history" deletes. */
+export const storedCount = (thread: ChatExchange[]): number =>
+  thread.filter((x) => x.id !== null && x.status === "done").length;
+
+/* ------------------------------------------------------------- limits -- */
+
+/** Questions left today, or `null` while unknown. Past `resetsAt` the day
+ *  has turned over and the count starts again. */
+export function asksLeft(l: ChatLimits, fallbackCap: number | null, now = new Date()): number | null {
+  if (l.resetsAt !== null && now.getTime() >= l.resetsAt) return l.cap ?? fallbackCap;
+  if (l.full) return 0;
+  const cap = l.cap ?? fallbackCap;
+  if (cap === null || l.used === null) return null;
+  return Math.max(0, cap - l.used);
+}
+
+/** The limits after a 429: used up until `resetsAt`. */
+export const chatLimitsFull = (l: ChatLimits, fallbackCap: number | null, resetsAt: number | null): ChatLimits => {
+  const cap = l.cap ?? fallbackCap;
+  return { used: cap ?? l.used, cap, resetsAt: resetsAt ?? l.resetsAt, full: true };
+};
+
+export const chatLimit = (cap: number | null): string =>
+  cap === null
+    ? "You've asked the most questions for one day. Ask again tomorrow; reporting a problem still works."
+    : `You've asked ${n(cap)} questions today, the most for one day. Ask again tomorrow; reporting a problem still works.`;
+
+/** The quiet count under the input, only from 1 to 3 left. */
+export function chatLeft(left: number | null): string | null {
+  if (left === null || left < 1 || left > CHAT_LEFT_WARN) return null;
+  return left === 1 ? "1 question left today." : `${n(left)} questions left today.`;
+}
+
+/** Only within 50 characters of the cap. */
+export function chatCharsLeft(text: string): string | null {
+  const left = CHAT_MAX_CHARS - charCount(text);
+  if (left > CHAT_CHARS_WARN) return null;
+  const k = Math.max(0, left);
+  return `${n(k)} character${k === 1 ? "" : "s"} left`;
+}
+
+/** The API sends no report cap, so the number is said only when known. */
+export const chatReportLimit = (max: number | null): string =>
+  max === null
+    ? "You've sent the most reports for one day. You can send more tomorrow."
+    : `You've sent ${n(max)} reports today, the most for one day. You can send more tomorrow.`;
+
+/* ----------------------------------------------------------- failures -- */
+
+/** A coded refusal's own sentence (`{code, message}`, top level or inside an
+ *  object `detail`). Only a coded reply is quoted: an uncoded 404 or 500 has
+ *  nothing in it written for her. */
+function codedSentence(e: unknown): string {
+  if (apiCode(e) === null) return "";
+  const body = apiBody(e);
+  const top = body.message;
+  if (typeof top === "string" && top.trim()) return top.trim();
+  const inner = obj(body.detail)?.message;
+  return typeof inner === "string" ? inner.trim() : "";
+}
+
+const codedField = (e: unknown, key: string): unknown => {
+  const body = apiBody(e);
+  return body[key] ?? obj(body.detail)?.[key];
+};
+
+export type ChatAskFailure =
+  /** Drawn in the exchange, with "Ask again". `setup`: the panel's own state
+   *  changed under it (Gmail or the sheet), so the status is read again. */
+  | { kind: "fail"; text: string; setup: boolean }
+  /** 429: her words go back in the box and the limit line shows. */
+  | { kind: "limit"; resetsAt: number | null }
+  /** 403 `off`: the band goes, and a toast says the question was not answered. */
+  | { kind: "off" };
+
+const askFail = (text: string, setup = false): ChatAskFailure => ({ kind: "fail", text, setup });
+
+/** What a failed question says, chosen by its code and never by wording. */
+export function chatAskFailure(e: unknown): ChatAskFailure {
+  if (isTimeoutError(e)) return askFail(CHAT_FAIL_TIMEOUT);
+  const status = apiStatus(e);
+  const code = apiCode(e);
+  if (status === 403 && code === "off") return { kind: "off" };
+  if (status === 429 || code === "daily_cap") return { kind: "limit", resetsAt: stamp(codedField(e, "resets_at")) };
+  switch (code) {
+    case "model_paused":
+    case "model_failed":
+    case "offline":
+      return askFail(CHAT_FAIL_MODEL);
+    case "sheet_unreachable":
+      return askFail(CHAT_FAIL_SHEET);
+    case "busy":
+      return askFail(CHAT_FAIL_BUSY);
+    case "not_connected":
+    case "no_sheet":
+    case "sheet_layout":
+      return askFail(CHAT_FAIL_SETUP, true);
+    case "too_long":
+      return askFail(CHAT_FAIL_LONG);
+    default: {
+      const said = codedSentence(e);
+      return askFail(said ? `Not answered — ${trimStop(said)}. Nothing here is a partial answer.` : CHAT_FAIL_SERVER);
+    }
+  }
+}
+
+export const chatReportFail = (reason: string): string =>
+  `Not sent — ${trimStop(reason) || CHAT_NO_ANSWER}. Your message is still here; send it again.`;
+export const CHAT_REPORT_OFF =
+  "Not sent — reporting was switched off for your account. Your message is still here.";
+
+export type ChatReportFailure = { kind: "fail"; text: string } | { kind: "limit" };
+
+/** What a failed report says. Her words stay in the box in every case. */
+export function chatReportFailure(e: unknown): ChatReportFailure {
+  const code = apiCode(e);
+  if (apiStatus(e) === 429 || code === "ticket_cap") return { kind: "limit" };
+  if (isTimeoutError(e)) return { kind: "fail", text: chatReportFail(CHAT_NO_ANSWER) };
+  switch (code) {
+    case "ticket_not_saved":
+      return { kind: "fail", text: chatReportFail("the report couldn't be saved, so the team hasn't been told") };
+    case "off":
+      return { kind: "fail", text: CHAT_REPORT_OFF };
+    case "too_long":
+      return { kind: "fail", text: chatReportFail(`it's longer than ${n(CHAT_MAX_CHARS)} characters`) };
+    default:
+      return { kind: "fail", text: chatReportFail(codedSentence(e)) };
+  }
+}
+
+/** The clear dialog's own error line. */
+export const chatClearFail = (e: unknown): string =>
+  `Nothing was cleared — ${trimStop(codedSentence(e)) || CHAT_NO_ANSWER}.`;
+
+/* ---------------------------------------------------- the answer text -- */
+
+export type ChatPart = { text: string } | { cite: ChatCite };
+export type ChatBlock = { list: false; parts: ChatPart[] } | { list: true; items: ChatPart[][] };
+
+const MARKER = /\[(\d{1,2})\]/g;
+const LIST_LINE = /^(?:[-•]\s+|\d{1,2}[.)]\s+)/;
+
+/** One line, with its `[n]` markers as citations. A marker with no citation
+ *  of that number is dropped, along with the space before it when
+ *  punctuation or the end of the line follows. */
+export function chatParts(line: string, cites: ChatCite[]): ChatPart[] {
+  const byN = new Map(cites.map((c) => [c.n, c]));
+  const parts: ChatPart[] = [];
+  const push = (text: string) => {
+    if (!text) return;
+    const prev = parts[parts.length - 1];
+    if (prev && "text" in prev) prev.text += text;
+    else parts.push({ text });
+  };
+  let last = 0;
+  for (const m of line.matchAll(MARKER)) {
+    const at = m.index ?? 0;
+    push(line.slice(last, at));
+    last = at + m[0].length;
+    const cite = byN.get(Number(m[1]));
+    if (cite) {
+      parts.push({ cite });
+      continue;
+    }
+    const prev = parts[parts.length - 1];
+    const rest = line.slice(last);
+    if (prev && "text" in prev && (rest === "" || /^[\s.,;:!?)]/.test(rest))) prev.text = prev.text.replace(/\s+$/, "");
+  }
+  push(line.slice(last));
+  return parts;
+}
+
+/** The answer as blocks: paragraphs split on blank lines, and runs of lines
+ *  starting `- `, `• ` or `1. ` as lists. Everything else is the text exactly
+ *  as written; nothing is read as HTML or markdown. */
+export function chatBlocks(text: string, cites: ChatCite[]): ChatBlock[] {
+  const blocks: ChatBlock[] = [];
+  for (const para of text.replace(/\r\n?/g, "\n").split(/\n[ \t]*\n/)) {
+    let run: string[] = [];
+    let items: ChatPart[][] = [];
+    const flushText = () => {
+      if (run.length) blocks.push({ list: false, parts: chatParts(run.join(" "), cites) });
+      run = [];
+    };
+    const flushList = () => {
+      if (items.length) blocks.push({ list: true, items });
+      items = [];
+    };
+    for (const line of para.split("\n").map((l) => l.trim()).filter(Boolean)) {
+      if (LIST_LINE.test(line)) {
+        flushText();
+        items.push(chatParts(line.replace(LIST_LINE, ""), cites));
+      } else {
+        flushList();
+        run.push(line);
+      }
+    }
+    flushText();
+    flushList();
+  }
+  return blocks;
+}
+
+/** Whether any marker in the text found its citation: only then are the
+ *  email lines numbered. */
+export const chatCitesResolved = (blocks: ChatBlock[]): boolean =>
+  blocks.some((b) => (b.list ? b.items.flat() : b.parts).some((p) => "cite" in p));
+
+const blockChars = (b: ChatBlock): number =>
+  (b.list ? b.items.flat() : b.parts).reduce((k, p) => k + ("text" in p ? p.text.length : 3), 0);
+
+/** How many blocks a long answer shows before "Show the whole answer": cut at
+ *  a block boundary near `limit` characters, never mid-sentence, and never
+ *  fewer than the first (the verdict). All of them when it fits. */
+export function chatCut(blocks: ChatBlock[], limit = CHAT_CUT_CHARS): number {
+  let total = 0;
+  for (let i = 0; i < blocks.length; i += 1) {
+    total += blockChars(blocks[i]);
+    if (total > limit) return Math.max(1, i);
+  }
+  return blocks.length;
+}
+
+/** `lang` for an answer: Devanagari is read with a Hindi voice. Roman
+ *  Hinglish and English keep the page's own. */
+export const chatLang = (text: string): string | undefined => (/[ऀ-ॿ]/.test(text) ? "hi" : undefined);
+
+/* ---------------------------------------------------------- the lines -- */
+
+const emailsN = (v: number): string => `${n(v)} email${v === 1 ? "" : "s"}`;
+
+/** A `YYYY-MM-DD` (a local day) or an ISO moment, as a local `Date`. */
+function localDate(v: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? null : new Date(t);
+}
+
+/** Whole days from today to `t` in her zone: 0 today, -1 yesterday. */
+function dayOffset(t: number, now: Date): number {
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  return Math.round((startOf(new Date(t)) - startOf(now)) / 86_400_000);
+}
+
+/** "Dec 3", or "Dec 3, 2025" in another year (en-US, as `clockDay`). */
+const shortDay = (d: Date, now: Date): string =>
+  d.toLocaleDateString("en-US", d.getFullYear() === now.getFullYear()
+    ? { month: "short", day: "numeric" }
+    : { month: "short", day: "numeric", year: "numeric" });
+
+/** An email's date: "Today", "Yesterday", "Dec 3", "Dec 3, 2025". */
+export function citeDay(date: string | null, now = new Date()): string | null {
+  const d = date ? localDate(date) : null;
+  if (!d) return null;
+  const days = dayOffset(d.getTime(), now);
+  if (days === 0) return "Today";
+  if (days === -1) return "Yesterday";
+  return shortDay(d, now);
+}
+
+/** One email line: sender · subject · date. */
+export function citeLine(c: ChatCite, now = new Date()): string {
+  return [c.from, c.title || CHAT_NO_SUBJECT, citeDay(c.date, now)].filter(Boolean).join(" · ");
+}
+
+export const chatFrom = (k: number): string => `From ${emailsN(k)}`;
+export const chatMore = (k: number): string => `Show ${k === 1 ? "1 more email" : `${n(k)} more emails`}`;
+
+/** The freshness line of an answer asked in this visit. */
+export function chatAsOf(asOf: string | null, now = new Date()): string | null {
+  const t = asOf ? clockDay(asOf, now) : "";
+  return t ? `From mail read up to ${t}` : null;
+}
+
+/** The first foot line of an exchange read back from history. */
+export function chatAskedAsOf(at: number | null, asOf: string | null, now = new Date()): string | null {
+  let asked = "";
+  if (at !== null) {
+    const t = clock(new Date(at).toISOString());
+    const days = dayOffset(at, now);
+    const when = days === 0 ? `today at ${t}` : days === -1 ? `yesterday at ${t}` : `${shortDay(new Date(at), now)} at ${t}`;
+    asked = `Asked ${when}.`;
+  }
+  const t = asOf ? clockDay(asOf, now) : "";
+  const read = t ? `From mail read up to ${t}.` : "";
+  return [asked, read].filter(Boolean).join(" ") || null;
+}
+
+/** Where an answer looked, as the real window searched (decisions.md §5),
+ *  never the whole inbox's count as if all of it was read. `null` when the
+ *  answer says nothing about it. */
+export function chatScopeLine(s: ChatScope | null, now = new Date()): string | null {
+  if (!s) return null;
+  const sinceAt = s.since ? localDate(s.since) : null;
+  const since = sinceAt ? shortDay(sinceAt, now) : null;
+  const mail = s.rows !== null && s.rows > 0
+    ? `your newest ${emailsN(s.rows)}${since ? ` (since ${since})` : ""}`
+    : null;
+  const seen = s.openSeen ?? 0;
+  const of = s.openTotal !== null && s.openTotal > seen ? ` of ${n(s.openTotal)}` : "";
+  const open = seen > 0
+    ? `your top ${n(seen)}${of} open conversation${seen === 1 && !of ? "" : "s"}`
+    : null;
+  if (!mail && !open) return null;
+  return `Searched ${[mail, open].filter(Boolean).join(" and ")}.`;
+}
+
+/** "6 earlier questions", "1 earlier report", "6 earlier questions and reports". */
+export function chatEarlier(ex: ChatExchange[]): string {
+  const reports = ex.filter((x) => x.kind === "report").length;
+  const questions = ex.length - reports;
+  if (reports === 0) return questions === 1 ? "1 earlier question" : `${n(questions)} earlier questions`;
+  if (questions === 0) return reports === 1 ? "1 earlier report" : `${n(reports)} earlier reports`;
+  return `${n(ex.length)} earlier questions and reports`;
+}
+
+export function chatClearBody(stored: number): string {
+  const what = stored === 1 ? "the question and answer" : `all ${n(stored)} questions and answers`;
+  return `This deletes ${what} here, for good. Problems you sent to the team stay with the team.`;
+}
+
+export const chatRef = (ref: string): string => `Reference ${ref}`;
+
+/** The one short sentence the band's polite live region says. The thread is
+ *  not a live region: a long answer read aloud unasked is hostile. */
+export function chatLive(ex: ChatExchange): string {
+  if (ex.status === "waiting") return CHAT_LIVE_READING;
+  if (ex.status === "failed") return ex.fail ?? CHAT_FAIL_SERVER;
+  if (ex.kind === "report") return ex.ref ? `Sent to the team. Reference ${ex.ref}.` : "Sent to the team.";
+  if (ex.answer?.kind === "not_found") return "Answered: nothing found in your mail.";
+  const k = ex.answer?.cites.length ?? 0;
+  return k === 0 ? "Answered." : `Answered, from ${emailsN(k)}.`;
+}
+
+/* ----------------------------------------------- Disconnect (UX §12) -- */
+
+/* Disconnect deletes her chat history too (decisions.md §3), so both
+ * Disconnect sentences say so, but only while chat is on for her: with it off
+ * the page reads exactly as it did before chat. */
+
+export function disconnectRowText(address: string, chat: boolean): string {
+  return chat
+    ? `Stops reading ${address}, deletes the stored rows, your questions and answers, and this workspace's copy of your Google permission, and asks Google to remove the permission too. Your sheet is not touched.`
+    : `Stops reading ${address}, deletes the stored rows and this workspace's copy of your Google permission, and asks Google to remove the permission too. Your sheet is not touched.`;
+}
+
+export function disconnectDialogText(address: string, chat: boolean): string {
+  return chat
+    ? `The agent stops reading ${address} and forgets what it read: the stored rows, your questions and answers, and this workspace's copy of your Google permission are deleted, and Google is asked to remove the permission. Problems you sent to the team stay with the team. Your sheet is untouched — every row already written stays, and so do your Status and Notes.`
+    : `The agent stops reading ${address} and forgets what it read: the stored rows and this workspace's copy of your Google permission are deleted, and Google is asked to remove the permission. Your sheet is untouched — every row already written stays, and so do your Status and Notes.`;
 }

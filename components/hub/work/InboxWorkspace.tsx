@@ -25,11 +25,12 @@ import { useHeadline, useHub, useWorkNav, type WorkSection } from "../context";
 import { clock } from "../format";
 import { Blank, Oops, PageHead, RuleHead, Wait } from "../ui";
 import { workspaceBySlug } from "../workspaces";
+import { InboxChat } from "./InboxChat";
 import { InboxTabsBand } from "./InboxTabs";
 import {
-  GOOGLE_PERMISSIONS_URL, INBOX_POLL_MS, NO_RETURN, disconnectNotice, facts, hasRead, headline,
-  inboxNotice, isConnected, isSheetOk, readReturn, recheckHelps, sheetCheckSentence,
-  sheetCheckShort, stateOf, stripReturn, trimStop,
+  GOOGLE_PERMISSIONS_URL, INBOX_POLL_MS, NO_RETURN, chatCap, chatOn, disconnectDialogText, disconnectNotice,
+  disconnectRowText, drawChat, facts, hasRead, headline, inboxNotice, isConnected, isSheetOk, readReturn,
+  recheckHelps, sheetCheckSentence, sheetCheckShort, stateOf, stripReturn, trimStop,
   type ReturnFlags, type Statement,
 } from "./inbox";
 
@@ -67,6 +68,13 @@ export function InboxWorkspace() {
   const dialog = useRef<HTMLDialogElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
 
+  /** A chat route answered 403 `off` in this visit: the band goes now rather
+   *  than at the next poll. */
+  const [chatOff, setChatOff] = useState(false);
+  /** The chat has a request in flight or report text typed: it stays drawn
+   *  even if a poll says it should go, until that settles. */
+  const [chatHold, setChatHold] = useState(false);
+
   useWorkNav({
     agentId: "a12",
     subjects: [],
@@ -101,6 +109,18 @@ export function InboxWorkspace() {
     setStatus((prev) => (prev.data ? loadReady(f(prev.data)) : prev)), []);
 
   const data = status.data;
+
+  // Once the status itself says the chat is off, the visit's own "off" has
+  // nothing left to do: a later "on" draws the band again.
+  const chatSwitchedOn = data ? chatOn(data) : false;
+  useEffect(() => {
+    if (!chatSwitchedOn) setChatOff(false);
+  }, [chatSwitchedOn]);
+  const onChatOff = useCallback(() => {
+    setChatOff(true);
+    setChatHold(false);
+    reload();
+  }, [reload]);
 
   // The clock only runs while the account is switched on. An account that is
   // not has nothing on this page that can change, so it is read once and left
@@ -311,6 +331,20 @@ export function InboxWorkspace() {
           more basic fix. */}
       <InboxTabsBand data={data} state={state} patch={patch} reload={reload} />
 
+      {/* Ask about your mail: after Work tabs (whose one-time question must
+          be seen first) and before Setup. Not drawn at all while the switch
+          is off or before her mail has been read. */}
+      {!chatOff && (drawChat(data) || chatHold) && (
+        <InboxChat
+          paused={state === "paused"}
+          reading={data.backfill.state === "running"}
+          cap={chatCap(data)}
+          reload={reload}
+          onOff={onChatOff}
+          onHold={setChatHold}
+        />
+      )}
+
       <section className="band">
         <RuleHead
           title="Setup"
@@ -455,11 +489,7 @@ export function InboxWorkspace() {
         <div className="danger">
           <div>
             <b>Disconnect Gmail</b>
-            <span>
-              Stops reading {address}, deletes the stored rows and this workspace's copy of your
-              Google permission, and asks Google to remove the permission too. Your sheet is not
-              touched.
-            </span>
+            <span>{disconnectRowText(address, chatSwitchedOn)}</span>
           </div>
           <button type="button" className="btn btn--quiet btn--sm" onClick={() => setDcOpen(true)}>
             Disconnect…
@@ -484,12 +514,7 @@ export function InboxWorkspace() {
         {dcOpen && (
           <>
             <h2 id="inbox-dc-title">Disconnect Gmail?</h2>
-            <p>
-              The agent stops reading {address} and forgets what it read: the stored rows and this
-              workspace's copy of your Google permission are deleted, and Google is asked to remove
-              the permission. Your sheet is untouched — every row already written stays, and so do
-              your Status and Notes.
-            </p>
+            <p>{disconnectDialogText(address, chatSwitchedOn)}</p>
             {dcErr && <p className="err" role="alert">{dcErr}</p>}
             <div className="dialog__actions">
               <button ref={keep} type="button" className="btn btn--quiet" onClick={() => setDcOpen(false)}>
