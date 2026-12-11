@@ -16,13 +16,15 @@ import {
   type ChatBlock, type ChatCite, type ChatExchange,
   DEFAULT_RESERVED, DEFERRED_TEXT, FILTERED_TEXT, MODEL_PAUSED_TEXT, TABS_READY_REST, TABS_READY_SECOND,
   TABS_WORKING_BODY, TABS_WORKING_STORY,
+  TABS_EDIT, TABS_HIDDEN_IN, TABS_NO_ANSWER, TABS_OFF_REASON, TABS_OWN_NOW, TABS_OWN_NOW_READING, TABS_OWN_STORY,
+  TAB_ABOUT_FOLD, TAB_ABOUT_MAX, aboutCharsLeft, aboutFolds, isFirstList, startEditForm, tabsReason,
   addOwnRow, alwaysOnLine, appendSuggestions, checkForm, checkRow, choicesOf, cleanTabText, clockDay, countLine,
   describeRow, disconnectNotice, editTabForm, exampleLine, facts, firstError, freshForForm, hasRead, headline,
   inboxNotice, isDirty, keptChoices, listNames, minutesToGo, nameProblem, newTabForm, orderingNotice, readReturn,
   readTabs, recheckHelps, removeRow, renameRow, rowNote, rowSide, serverTabErrors, sheetCheckSentence,
   sheetCheckShort, stateOf, stripReturn, tabCounts, tabErrorText, tabLine, tabsBand, tabsNothingSaved, tickLabel,
   tickRow, trimStop,
-  type Suggestion, type TabForm, type TabItem, type WorkTabsBand,
+  type InboxState, type Suggestion, type TabForm, type TabItem, type WorkTabsBand,
 } from "./inbox";
 import * as inboxModule from "./inbox";
 
@@ -1054,8 +1056,8 @@ describe("work tabs: reading the payload with defaults", () => {
 });
 
 describe("work tabs: when the band is drawn at all", () => {
-  it("draws nothing for an older backend: neither profile nor tabs", () => {
-    expect(band(mk())).toBeNull();
+  it("draws the own-tabs band for an older backend: neither profile nor tabs", () => {
+    expect(as(band(mk()), "own")).toEqual({ kind: "own", story: TABS_OWN_STORY, fixed: null, edit: TABS_EDIT });
   });
 
   it("draws nothing while the headline names a more basic fix", () => {
@@ -1068,16 +1070,20 @@ describe("work tabs: when the band is drawn at all", () => {
     expect(band(mk({ ...p, sheet: { ...mk().sheet, check: "not_shared" } }))).toBeNull();
   });
 
-  it("draws nothing without a `tabs` key: work tabs are not on for this account", () => {
-    // The shipped contract sends no `tabs` key when the feature is off, even
-    // though `profile` is there.
-    expect(band(mk({ profile: profile() }))).toBeNull();
-    expect(band(mk({ profile: profile({ state: "off", suggest_left: null }) }))).toBeNull();
+  it("without a `tabs` key, still draws the band: her own tabs, no suggestions", () => {
+    // The shipped contract sends no `tabs` key when the proposal is off for
+    // her, even though `profile` is there.
+    expect(kindOf(mk({ profile: profile() }))).toBe("own");
+    expect(kindOf(mk({ profile: profile({ state: "off", suggest_left: null }) }))).toBe("own");
     expect(kindOf(on({ profile: profile() }))).toBe("ready");
   });
 
-  it("draws nothing when the feature is off for this account, tabs or not", () => {
-    expect(band(on({ profile: profile({ state: "off" }), tabs: tabsOf({ items: [tab()] }) }))).toBeNull();
+  it("with the proposal off for this account, tabs or not, draws the own-tabs band", () => {
+    expect(kindOf(on({ profile: profile({ state: "off" }), tabs: tabsOf({ items: [tab()] }) }))).toBe("own");
+    const b = as(band(on({ profile: profile({ state: "off" }), tabs: tabsOf({ fixed: ["Act within 3 days"] }) })), "own");
+    expect(b.fixed).toBe("Always on: Act within 3 days. It is already in your sheet.");
+    // A `tabs` key and no `profile` key: no suggestions to speak of either.
+    expect(kindOf(on())).toBe("own");
   });
 
   it("is drawn while the pipe is running, backfilling, waiting, paused or failing", () => {
@@ -1097,6 +1103,15 @@ describe("work tabs: 5.1 reading the mailbox", () => {
     expect(b.fixed).toBeNull();
   });
 
+  it("(a) says she need not wait: her own tabs now, the agent's when reading finishes", () => {
+    const b = as(band(on({ profile: profile({ state: "waiting" }), backfill: { state: "running", done: 1200, total: 4800 } })), "reading");
+    expect(b.own).toBe("You can add your own tabs now. The agent's suggestions still come when reading finishes.");
+    expect(b.own).toBe(TABS_OWN_NOW_READING);
+    // The reading story itself is unchanged.
+    expect(b.story).toBe("Suggestions come after the first read of your mail.");
+    expect(b.edit).toBe("Edit tabs");
+  });
+
   it("(a) without a total says how many so far", () => {
     const b = as(band(on({ profile: profile({ state: "waiting" }), backfill: { state: "running", done: 400, total: null } })), "reading");
     expect(b.body).toBe("400 messages read so far. When that finishes, the agent works out your kinds of work and shows them here.");
@@ -1113,8 +1128,11 @@ describe("work tabs: 5.1 reading the mailbox", () => {
     expect(b.story).toBe(TABS_WORKING_STORY);
     expect(b.body).toBe(TABS_WORKING_BODY);
     expect(b.body).not.toMatch(/%/);
-    // `reading` is never sent; an unknown state says nothing rather than guess.
-    expect(band(on({ profile: { state: "reading" } as unknown as InboxProfile }))).toBeNull();
+    expect(b.own).toBe("You can add your own tabs now.");
+    expect(b.own).toBe(TABS_OWN_NOW);
+    // `reading` is never sent; an unknown state guesses nothing about
+    // suggestions, and leaves her own tabs.
+    expect(kindOf(on({ profile: { state: "reading" } as unknown as InboxProfile }))).toBe("own");
   });
 });
 
@@ -1220,13 +1238,13 @@ describe("work tabs: 5.8 declined", () => {
 
   it("keeps the suggestions and says how many", () => {
     expect(as(band(on({ profile: profile(), tabs: tabsOf(dismissed) })), "declined")).toEqual({
-      kind: "declined", action: "see", line: "No work tabs. The agent's 3 suggestions are kept in case you want them.",
+      kind: "declined", action: "see", line: "No work tabs. The agent's 3 suggestions are kept in case you want them.", edit: TABS_EDIT,
     });
     expect(as(band(on({ profile: profile({ tabs: SUGGESTIONS!.slice(0, 1) }), tabs: tabsOf(dismissed) })), "declined")).toEqual({
-      kind: "declined", action: "see", line: "No work tabs. The agent's suggestion is kept in case you want it.",
+      kind: "declined", action: "see", line: "No work tabs. The agent's suggestion is kept in case you want it.", edit: TABS_EDIT,
     });
     expect(as(band(on({ profile: profile({ state: "not_enough", tabs: [] }), tabs: tabsOf(dismissed) })), "declined")).toEqual({
-      kind: "declined", action: "add", line: "No work tabs. You can add one whenever you like.",
+      kind: "declined", action: "add", line: "No work tabs. You can add one whenever you like.", edit: TABS_EDIT,
     });
   });
 
@@ -1379,7 +1397,7 @@ describe("work tabs: names", () => {
     expect(tabErrorText("used_in_sheet", { name: "Billing" }))
       .toBe("Your sheet already has a tab named “Billing”. Choose another name, or rename that tab in your sheet.");
     expect(tabErrorText("too_many", { max: 7 })).toBe("7 work tabs is the most the agent keeps. Untick one to add another.");
-    expect(tabErrorText("about_too_long", { n: 121 })).toBe("Keep the description to 120 characters. This one has 121.");
+    expect(tabErrorText("about_too_long", { n: 1001 })).toBe("Keep the description to 1000 characters. This one has 1,001.");
   });
 
   it("lists names the way the band says them", () => {
@@ -1443,10 +1461,13 @@ describe("work tabs: the form", () => {
 
   it("checks a description of her own, and puts the about error after the name's", () => {
     const { form, rid } = addOwnRow(newTabForm([], 7), 7);
-    const f = describeRow(renameRow(form, rid!, "Finance"), rid!, "x".repeat(121));
+    const f = describeRow(renameRow(form, rid!, "Finance"), rid!, "x".repeat(1001));
     const checked = checkForm(f, DEFAULT_RESERVED, 7);
-    expect(checked.errors.o0).toEqual({ about: "Keep the description to 120 characters. This one has 121." });
+    expect(checked.errors.o0).toEqual({ about: "Keep the description to 1000 characters. This one has 1,001." });
     expect(firstError(checked)).toEqual({ rid: "o0", field: "about" });
+    // 1000 is allowed; the old 120 no longer is the limit.
+    expect(checkForm(describeRow(f, rid!, "x".repeat(1000)), DEFAULT_RESERVED, 7).errors.o0).toBeUndefined();
+    expect(checkForm(describeRow(f, rid!, "x".repeat(121)), DEFAULT_RESERVED, 7).errors.o0).toBeUndefined();
   });
 
   it("says the count line, and blocks the primary when nothing is ticked", () => {
@@ -1549,9 +1570,14 @@ describe("work tabs: the server's 422", () => {
 
   it("words an over-long description the server sent without a message, and puts too_many under the row past the cap", () => {
     const { form, rid } = addOwnRow(newTabForm([sug("a", "Billing", 9)], 7), 7);
-    const own = describeRow(renameRow(form, rid!, "Finance"), rid!, "y".repeat(130));
+    const own = describeRow(renameRow(form, rid!, "Finance"), rid!, "y".repeat(1030));
     const laid = serverTabErrors({ errors: [{ index: 1, field: "about", code: "too_long" }] }, choicesOf(own).rids, own, 7);
-    expect(laid?.form.errors.o0?.about).toBe("Keep the description to 120 characters. This one has 130.");
+    expect(laid?.form.errors.o0?.about).toBe("Keep the description to 1000 characters. This one has 1,030.");
+    // The server's own sentence wins when it sends one.
+    const said = serverTabErrors(
+      { errors: [{ index: 1, field: "about", code: "too_long", message: "Keep the description to 1000 characters. This one has 1030." }] },
+      choicesOf(own).rids, own, 7);
+    expect(said?.form.errors.o0?.about).toBe("Keep the description to 1000 characters. This one has 1030.");
     const many = newTabForm(Array.from({ length: 8 }, (_, i) => sug(`k${i}`, `Kind ${i}`, 10 - i)), 8);
     const capped = serverTabErrors(
       { errors: [{ index: 7, field: "items", code: "too_many", message: "7 work tabs is the most the agent keeps. Untick one to add another." }] },
@@ -1604,6 +1630,210 @@ describe("work tabs: sample subjects", () => {
     // is not read into anything the band draws.
     const s = on({ profile: profile({ tabs: [{ ...SUGGESTIONS![0], sample_subjects: ["secret"] } as never] }) });
     expect(JSON.stringify(tabsBand(s, stateOf(s), NOW))).not.toContain("secret");
+  });
+});
+
+describe("work tabs: Edit tabs in every state the band is drawn", () => {
+  /** One payload per state of the band, each a connected inbox with a good sheet. */
+  const STATES: [WorkTabsBand["kind"], InboxStatus][] = [
+    ["reading", on({ profile: profile({ state: "waiting" }), backfill: { state: "running", done: 300, total: 4800 } })],
+    ["working", on({ profile: profile({ state: "requested" }) })],
+    ["ready", on({ profile: profile() })],
+    ["few", on({ profile: profile({ state: "not_enough", reason_code: "few_conversations", seen: { conversations: 23, days: 6 } }) })],
+    ["no_groups", on({ profile: profile({ state: "not_enough", reason_code: "no_clear_groups" }) })],
+    ["unavailable", on({ profile: profile({ state: "unavailable", reason_code: "no_time" }) })],
+    ["declined", on({ profile: profile(), tabs: tabsOf({ dismissed_at: before(5) }) })],
+    ["list", mk({ tabs: tabsOf({ items: [tab()] }) })],
+    ["reconnect", mk({ tabs: tabsOf({ items: [tab()], reconnected_at: before(20) }) })],
+    // The proposal is off for her (`profile.state` "off", or no `tabs` key at
+    // all), but she is connected and her sheet is fine: editing still works.
+    ["own", on({ profile: profile({ state: "off" }) })],
+    ["own", mk({ profile: profile({ state: "off" }) })],
+    ["own", mk()],
+  ];
+
+  it.each(STATES)("%s carries the Edit tabs entry point", (kind, s) => {
+    const b = band(s);
+    expect(b?.kind).toBe(kind);
+    expect(b?.edit).toBe("Edit tabs");
+    expect(b?.edit).toBe(TABS_EDIT);
+  });
+
+  it("is there in every inbox state that draws the band, whatever the pipe is doing", () => {
+    const drawn: InboxState[] = ["paused", "read_failed", "backfilling", "waiting", "healthy"];
+    for (const [, s] of STATES) {
+      for (const st of drawn) expect(tabsBand(s, st, NOW)?.edit).toBe(TABS_EDIT);
+    }
+  });
+
+  it("is not there, and nor is the band, where the band is hidden", () => {
+    expect(TABS_HIDDEN_IN).toEqual(["off", "first_run", "disconnected", "no_sheet", "sheet_bad"]);
+    for (const [, s] of STATES) {
+      for (const st of TABS_HIDDEN_IN) expect(tabsBand(s, st, NOW)).toBeNull();
+    }
+  });
+});
+
+describe("work tabs: Edit tabs before there is any tab", () => {
+  it("lists the suggestions unticked, then one empty row of her own, and puts her in it", () => {
+    const { form, focus } = startEditForm([], [sug("a", "Billing", 9), sug("b", "Hiring", 4)], 7, 2);
+    expect(form.mode).toBe("edit");
+    expect(form.version).toBe(2);
+    expect(form.rows.map((r) => [r.origin, r.name, r.on])).toEqual([
+      ["suggestion", "Billing", false], ["suggestion", "Hiring", false], ["own", "", true],
+    ]);
+    expect(focus).toBe("o0:name");
+    expect(isFirstList(form)).toBe(true);
+    // An empty row is not a change yet.
+    expect(isDirty(form)).toBe(false);
+    expect(countLine(form, 7)).toEqual({ text: "No changes yet.", blocked: true, limit: false });
+  });
+
+  it("with no suggestion either (still reading), is just the empty row", () => {
+    const { form, focus } = startEditForm([], [], 7);
+    expect(form.rows.map((r) => [r.origin, r.name, r.on])).toEqual([["own", "", true]]);
+    expect(focus).toBe("o0:name");
+  });
+
+  it("with tabs, is the usual Edit tabs, starting on the first checkbox", () => {
+    const { form, focus } = startEditForm([item({ id: "x" })], [sug("a", "Billing", 9)], 7, 4);
+    expect(form).toEqual(editTabForm([item({ id: "x" })], [sug("a", "Billing", 9)], 4));
+    expect(focus).toBe("t0:check");
+    expect(isFirstList(form)).toBe(false);
+  });
+
+  it("the empty row never stands in the way of ticking a suggestion: not checked, not sent", () => {
+    const f = tickRow(startEditForm([], [sug("a", "Billing", 9)], 7).form, "s0", true, 7);
+    expect(countLine(f, 7)).toBeNull();
+    expect(checkForm(f, DEFAULT_RESERVED, 7).errors).toEqual({});
+    expect(checkRow(f, "o0", DEFAULT_RESERVED).errors.o0).toBeUndefined();
+    expect(choicesOf(f)).toEqual({ items: [{ id: null, key: "a", name: "Billing", about: null }], rids: ["s0"] });
+  });
+
+  it("once she types in it, it is a tab like any other", () => {
+    const named = renameRow(startEditForm([], [], 7).form, "o0", "Finance");
+    expect(isDirty(named)).toBe(true);
+    expect(countLine(named, 7)).toBeNull();
+    expect(choicesOf(named).items).toEqual([{ id: null, key: null, name: "Finance", about: null }]);
+    // A description with no name still needs the name.
+    const aboutOnly = describeRow(startEditForm([], [], 7).form, "o0", "Bank and tax");
+    expect(checkForm(aboutOnly, DEFAULT_RESERVED, 7).errors.o0?.name).toBe("Give this tab a name.");
+  });
+
+  it("her first list with nothing that would be sent is blocked, never saved empty", () => {
+    const f = tickRow(renameRow(startEditForm([], [], 7).form, "o0", "Finance"), "o0", false, 7);
+    expect(countLine(f, 7)).toEqual({ text: "No tab is ticked. Tick at least one, or choose Cancel.", blocked: true, limit: false });
+  });
+
+  it("the empty row does not use up a place under the cap", () => {
+    const f = startEditForm([], [sug("a", "A1", 3)], 1).form;
+    expect(tickRow(f, "s0", true, 1).rows[0].on).toBe(true);
+  });
+
+  it("in the question, a blank row of her own is still checked: she pressed Add for it", () => {
+    const { form } = addOwnRow(newTabForm([sug("a", "Billing", 9)], 7), 7);
+    expect(checkForm(form, DEFAULT_RESERVED, 7).errors.o0?.name).toBe("Give this tab a name.");
+  });
+});
+
+describe("work tabs: a description up to 1000 characters", () => {
+  it("is held to the server's limit of 1000", () => {
+    expect(TAB_ABOUT_MAX).toBe(1000);
+  });
+
+  it("the counter stays quiet until 100 from the limit, counts down, then says how far over", () => {
+    expect(aboutCharsLeft("")).toBeNull();
+    expect(aboutCharsLeft("x".repeat(899))).toBeNull();
+    expect(aboutCharsLeft("x".repeat(900))).toBe("100 characters left");
+    expect(aboutCharsLeft("x".repeat(999))).toBe("1 character left");
+    expect(aboutCharsLeft("x".repeat(1000))).toBe("0 characters left");
+    expect(aboutCharsLeft("x".repeat(1001))).toBe("1 character too many");
+    expect(aboutCharsLeft("x".repeat(2240))).toBe("1,240 characters too many");
+  });
+
+  it("counts as the server does: cleaned, and in characters rather than UTF-16 units", () => {
+    expect(aboutCharsLeft(`  ${"x".repeat(950)} \n\n `)).toBe("50 characters left");
+    expect(aboutCharsLeft("😀".repeat(950))).toBe("50 characters left");
+  });
+
+  it("folds past the old 120 characters, and only then", () => {
+    expect(TAB_ABOUT_FOLD).toBe(120);
+    expect(aboutFolds("x".repeat(120))).toBe(false);
+    expect(aboutFolds("x".repeat(121))).toBe(true);
+    expect(aboutFolds("😀".repeat(120))).toBe(false);
+  });
+
+  it("is kept whole wherever it is read: a suggestion, a tab, a form row", () => {
+    const long = `${"Invoices, payment follow-ups and disputes. ".repeat(23)}End.`.trim();
+    expect(long.length).toBeGreaterThan(900);
+    const s = on({
+      profile: profile({ tabs: [{ key: "k9", name: "Billing", about: long, conversations: 9 }] }),
+      tabs: tabsOf({ items: [tab({ about: long })] }),
+    });
+    const r = readTabs(s);
+    expect(r.profile?.suggestions[0].about).toBe(long);
+    expect(r.tabs?.items[0].about).toBe(long);
+    expect(tabLine(r.tabs!.items[0], null, NOW).about).toBe(long);
+    expect(editTabForm(r.tabs!.items, []).rows[0].about).toBe(long);
+    expect(newTabForm(r.profile!.suggestions, 7).rows[0].about).toBe(long);
+  });
+});
+
+describe("work tabs: a refused write", () => {
+  it("says a 404 plainly: work tabs are not kept for this account", () => {
+    const e = new ApiError("Work tabs are not switched on for this account.", 404, { detail: "Work tabs are not switched on for this account." });
+    expect(tabsReason(e)).toBe(TABS_OFF_REASON);
+    expect(tabsNothingSaved(tabsReason(e))).toBe("Nothing was saved — work tabs are not switched on for your account.");
+  });
+
+  it("keeps a timeout's words and the server's sentence; otherwise the server did not answer", () => {
+    const late = new RequestTimeoutError(30_000);
+    expect(tabsReason(late)).toBe(late.message);
+    expect(tabsReason(new ApiError("The list of tabs is missing, so nothing was saved.", 400, { detail: "x" })))
+      .toBe("The list of tabs is missing, so nothing was saved.");
+    expect(tabsReason(new ApiError("Request failed (502)", 502, null))).toBe(TABS_NO_ANSWER);
+    expect(tabsReason(new ApiError("Request failed", 500, {}))).toBe(TABS_NO_ANSWER);
+    expect(tabsReason(new TypeError("Failed to fetch"))).toBe(TABS_NO_ANSWER);
+  });
+});
+
+describe("work tabs: how the band draws Edit tabs and the description", () => {
+  const src = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
+  /** The code alone: the file's own comments name what it draws. */
+  const code = (rel: string) => src(rel).replace(/\/\*[\s\S]*?\*\//g, "").replace(/\{\/\*[\s\S]*?\*\/\}/g, "").replace(/^\s*\/\/.*$/gm, "");
+  const tsx = code("./InboxTabs.tsx");
+
+  it("is the accent's filled button at full height, with the pencil glyph", () => {
+    const button = tsx.slice(tsx.indexOf("const editButton"), tsx.indexOf("const headSide"));
+    expect(button).toContain('className="btn btn--mark"');
+    expect(button).not.toMatch(/btn--sm|btn--quiet|aside--go/);
+    expect(button).toContain('<Ic name="draft" />');
+    expect(button).toContain("{band.edit}");
+  });
+
+  it("sits in the head of every state without a form, and of the question's form, never behind a menu", () => {
+    expect(tsx).toContain("aside={headSide(opts.links ?? null, editButton(false))}");
+    expect(tsx).toContain("aside={headSide(links, !edit && editButton(true))}");
+    // "Change tabs" was the same action under another name.
+    expect(tsx).not.toContain("Change tabs");
+    expect(tsx).not.toMatch(/<details|<menu|role="menu"/);
+  });
+
+  it("draws her own description as a textarea with no hard cut, and its counter", () => {
+    const area = tsx.slice(tsx.indexOf("<textarea"), tsx.indexOf("/>", tsx.indexOf("<textarea")));
+    expect(area).toContain("id={`${id}-desc`}");
+    expect(area).not.toContain("maxLength");
+    expect(tsx).toContain("aboutCharsLeft(row.about)");
+    expect(tsx).toContain("<AboutText id={`${id}-about`} text={row.about} inForm />");
+    expect(tsx).toContain("<AboutText text={l.about} />");
+  });
+
+  it("says every one of its own words in English", () => {
+    const notEnglish = /[ऀ-ॿ]|\b(kya|karna|chahiye|hai|hain|mein|aaj|nahi|kaun|aap)\b/i;
+    const lines = Object.entries(inboxModule).filter(([k, v]) => k.startsWith("TABS_") && typeof v === "string");
+    expect(lines.length).toBeGreaterThan(25);
+    for (const [, v] of lines) expect(v).not.toMatch(notEnglish);
+    expect(src("./InboxTabs.tsx")).not.toMatch(/[ऀ-ॿ]/);
   });
 });
 

@@ -21,7 +21,7 @@ import type {
   InboxProfileReason, InboxProfileState, InboxSheetCheck, InboxStatus, InboxTabChoice, InboxTabState,
 } from "@/lib/api";
 // Relative, not `@/`: vitest has no alias, and this import is not type-only.
-import { apiBody, apiCode, apiStatus, isTimeoutError } from "../../../lib/api";
+import { ApiError, apiBody, apiCode, apiStatus, isTimeoutError } from "../../../lib/api";
 import { ago, clock, until } from "../format";
 import { Cap, n, word } from "../model";
 
@@ -519,7 +519,15 @@ export function stripReturn(hash: string): string {
 
 export const TAB_NAME_MIN = 2;
 export const TAB_NAME_MAX = 30;
-export const TAB_ABOUT_MAX = 120;
+/** The server's own limit (`ABOUT_MAX_CHARS`), raised from 120 on 2026-12-11. */
+export const TAB_ABOUT_MAX = 1000;
+/** The "N characters left" line under her description appears this close to
+ *  the limit, and not before: a counter from the first keystroke is noise. */
+export const TAB_ABOUT_WARN = 100;
+/** A description longer than this (the old limit, which always fitted) is
+ *  drawn two lines high with "Show more", so one long row cannot push the
+ *  rest of the band out of view. */
+export const TAB_ABOUT_FOLD = 120;
 /** Each sample subject is cut to this many characters, ellipsis included. */
 export const EXAMPLE_CUT = 60;
 export const DEFAULT_MAX_TABS = 7;
@@ -539,6 +547,22 @@ export const TABS_READY_SECOND =
 export const TABS_READY_REST = "Mail that fits none of these stays on your Inbox and Worktree tabs, as it is today.";
 export const TABS_LATER = "You can change all of this later.";
 export const TABS_EDIT_STORY = "Rename a tab, turn one off, or add your own. Changes reach your sheet within 5 minutes.";
+/** The one way into the form, drawn the same in every state of the band. */
+export const TABS_EDIT = "Edit tabs";
+/** Edit tabs before she has any tab: nothing to rename or turn off yet. */
+export const TABS_EDIT_FIRST_STORY = "Add the tabs you want. They appear in your sheet within 5 minutes.";
+/** While the first read runs: her own tabs do not have to wait for it. */
+export const TABS_OWN_NOW_READING =
+  "You can add your own tabs now. The agent's suggestions still come when reading finishes.";
+export const TABS_OWN_NOW = "You can add your own tabs now.";
+/** No suggestions for this account (or a backend that sends none): her own
+ *  tabs only. */
+export const TABS_OWN_STORY = "Add your own tabs to sort your mail by kind of work.";
+export const TABS_NONE_TICKED_EDIT = "No tab is ticked. Tick at least one, or choose Cancel.";
+/** A 404 from a write: the server does not keep work tabs for this account. */
+export const TABS_OFF_REASON = "work tabs are not switched on for your account";
+export const TABS_ABOUT_MORE = "Show more";
+export const TABS_ABOUT_LESS = "Show less";
 export const TABS_SUGGEST_AGAIN_NOTE =
   "The agent looks at your last 90 days again and adds any new kinds it finds to this list, unticked. Your current tabs are not changed.";
 export const TABS_LOOKING = "Looking for more kinds of work. This usually takes 5 to 10 minutes.";
@@ -548,13 +572,25 @@ export const TABS_SUGGEST_LIMIT = "Asked 3 times today. You can ask again tomorr
 export const TABS_SAVED_NEW = "Saved. Your tabs appear in your sheet within 5 minutes.";
 export const TABS_SAVED_EDIT = "Saved. Your sheet is updated within 5 minutes.";
 export const TABS_CONFLICT = "This list was changed somewhere else since you opened it, so nothing was saved.";
-export const TABS_OWN_HINT = "One line helps the agent decide what belongs here.";
+export const TABS_OWN_HINT = "A description helps the agent decide what belongs here.";
 export const TABS_FEW_NOTE = "Newsletters and automated alerts are not counted.";
 export const TABS_EXAMPLES_FAILED = "Examples could not be loaded.";
 /** "network or 5xx" when nothing better came back. */
 export const TABS_NO_ANSWER = "the server did not answer";
 
 export const tabsNothingSaved = (reason: string): string => `Nothing was saved — ${trimStop(reason) || TABS_NO_ANSWER}.`;
+
+/** Why a write failed, for the failure line. A 404 is the server saying work
+ *  tabs are not kept for this account: said plainly, and the band stays (her
+ *  typing with it) rather than vanishing. A timeout keeps its own words; a
+ *  refusal with a sentence of the server's keeps that; anything else is "the
+ *  server did not answer", as the spec asks for network errors and 5xx. */
+export function tabsReason(e: unknown): string {
+  if (apiStatus(e) === 404) return TABS_OFF_REASON;
+  if (isTimeoutError(e)) return e.message;
+  if (e instanceof ApiError && e.body && e.message.trim() && e.message !== "Request failed") return e.message;
+  return TABS_NO_ANSWER;
+}
 export const tabsBroughtBack = (name: string): string =>
   `Saved. ${name} comes back within 5 minutes, filled from your mail. What the old tab held is not restored.`;
 
@@ -834,14 +870,23 @@ export function tabLine(t: TabItem, sheetUrl: string | null, now = new Date()): 
 /* ---------------------------------------------------------- the band -- */
 
 /** Where the headline already names the one thing to fix, the band is not
- *  drawn: nothing about tabs matters until mail can land. */
+ *  drawn: nothing about tabs matters until mail can land, and a tab could
+ *  not be filled. These are the only states without the band. */
 export const TABS_HIDDEN_IN: readonly InboxState[] = ["off", "first_run", "disconnected", "no_sheet", "sheet_bad"];
 
-export type WorkTabsBand =
-  /** 5.1 (a): the first 90-day read is still running. */
-  | { kind: "reading"; story: string; body: string; fixed: string | null }
+/** What the band says, by state. Every one of them is drawn with the "Edit
+ *  tabs" button (`edit`, on `WorkTabsBand`): she can always shape her own
+ *  list, whatever the agent is doing. */
+export type WorkTabsBody =
+  /** 5.1 (a): the first 90-day read is still running. `own`: her tabs need
+   *  not wait for it. */
+  | { kind: "reading"; story: string; body: string; own: string; fixed: string | null }
   /** 5.1 (b): the suggestions are being worked out. */
-  | { kind: "working"; story: string; body: string }
+  | { kind: "working"; story: string; body: string; own: string }
+  /** No suggestions here: work tabs' proposal is off for this account, the
+   *  payload has no `tabs` or no `profile` key (an older backend), or a
+   *  profile state this build does not know. Her own tabs only. */
+  | { kind: "own"; story: string; fixed: string | null }
   /** 5.2: the question itself. Drawn as the form. */
   | {
       kind: "ready"; story: string; stale: string | null; second: string; fixed: string | null; rest: string;
@@ -860,6 +905,10 @@ export type WorkTabsBand =
   /** 5.7: tabs exist. `fresh` counts suggestions newer than her last answer
    *  that are not tabs yet; `working` is a Suggest again still running. */
   | { kind: "list"; story: string; rows: TabLine[]; fixed: string | null; working: boolean; fresh: number; canSuggest: boolean };
+
+/** The band as drawn: what it says, plus the words of its "Edit tabs" button,
+ *  which every drawn state has. */
+export type WorkTabsBand = WorkTabsBody & { edit: string };
 
 /** At or after the moment of the reconnect, if there was one. */
 const thisConnection = (at: number | null, reconnectedAt: number | null): boolean =>
@@ -933,19 +982,25 @@ function listStory(items: TabItem[], routing: TabsListRead["routing"]): string {
   return head + sorting;
 }
 
-/** What the Work tabs band says, or `null` when it is not drawn.
+/** What the Work tabs band says, or `null` when it is not drawn: only in
+ *  `TABS_HIDDEN_IN`, where the headline names something more basic.
  *
- *  In order: hidden (the headline names something more basic, the payload has
- *  neither key, or the feature is off) > the reconnect question (tabs exist,
- *  Gmail was connected again and she has not answered since) > the confirmed
- *  list > declined for this connection > the profile's own state. */
+ *  In order: hidden > her own tabs only (no `tabs` key, or the proposal is
+ *  off for this account) > the reconnect question (tabs exist, Gmail was
+ *  connected again and she has not answered since) > the confirmed list >
+ *  declined for this connection > the profile's own state. */
 export function tabsBand(s: InboxStatus, state: InboxState, now = new Date()): WorkTabsBand | null {
   if (TABS_HIDDEN_IN.includes(state)) return null;
+  return { ...bandBody(s, state, now), edit: TABS_EDIT };
+}
+
+function bandBody(s: InboxStatus, state: InboxState, now: Date): WorkTabsBody {
   const { profile, tabs } = readTabs(s);
-  // No `tabs` key: work tabs are not on for this account (or the backend is
-  // older than them). Either way there is nothing to say.
-  if (!tabs) return null;
-  if (profile?.state === "off") return null;
+  const ownOnly = (): WorkTabsBody => ({ kind: "own", story: TABS_OWN_STORY, fixed: alwaysOnLine(tabs?.fixedLive ?? []) });
+  // No `tabs` key: the backend keeps no work tabs for this account (or is
+  // older than them); proposal off: the agent suggests none. Either way the
+  // agent has nothing to say, and she can still make her own.
+  if (!tabs || profile?.state === "off") return ownOnly();
 
   const items = tabs?.items ?? [];
   const reconnectedAt = tabs?.reconnectedAt ?? null;
@@ -992,8 +1047,8 @@ export function tabsBand(s: InboxStatus, state: InboxState, now = new Date()): W
         : { kind: "declined", action: "add", line: "No work tabs. You can add one whenever you like." };
   }
 
-  if (!profile) return null;
-  const noGroups = (): WorkTabsBand => ({
+  if (!profile) return ownOnly();
+  const noGroups = (): WorkTabsBody => ({
     kind: "no_groups",
     story: "No clear kinds of work to suggest.",
     body: noGroupsBody(profile),
@@ -1009,11 +1064,12 @@ export function tabsBand(s: InboxStatus, state: InboxState, now = new Date()): W
         kind: "reading",
         story: TABS_READING_STORY,
         body: total === null ? `${messages(done)} read so far. ${tail}` : `${n(done)} of ${n(total)} messages read. ${tail}`,
+        own: TABS_OWN_NOW_READING,
         fixed: alwaysOnLine(fixed),
       };
     }
     case "requested":
-      return { kind: "working", story: TABS_WORKING_STORY, body: TABS_WORKING_BODY };
+      return { kind: "working", story: TABS_WORKING_STORY, body: TABS_WORKING_BODY, own: TABS_OWN_NOW };
     case "ready":
       if (!suggestions.length) return noGroups();
       return {
@@ -1044,7 +1100,8 @@ export function tabsBand(s: InboxStatus, state: InboxState, now = new Date()): W
         canSuggest,
       };
     default:
-      return null;
+      // A state this build does not know: say nothing about suggestions.
+      return ownOnly();
   }
 }
 
@@ -1114,6 +1171,19 @@ export function aboutProblem(raw: string): { code: TabErrorCode; text: string } 
   const len = charCount(cleanTabText(raw));
   return len > TAB_ABOUT_MAX ? { code: "about_too_long", text: tabErrorText("about_too_long", { n: len }) } : null;
 }
+
+/** The quiet line under her description: nothing until it is within
+ *  `TAB_ABOUT_WARN` of the limit, then what is left, then how far over.
+ *  Counted as the server counts, after cleaning. */
+export function aboutCharsLeft(raw: string): string | null {
+  const left = TAB_ABOUT_MAX - charCount(cleanTabText(raw));
+  if (left > TAB_ABOUT_WARN) return null;
+  if (left >= 0) return `${n(left)} character${left === 1 ? "" : "s"} left`;
+  return `${n(-left)} character${left === -1 ? "" : "s"} too many`;
+}
+
+/** Whether a description is drawn folded, two lines high with "Show more". */
+export const aboutFolds = (about: string): boolean => charCount(about) > TAB_ABOUT_FOLD;
 
 export const limitLine = (max: number): string =>
   `${n(max)} work tabs is the most the agent keeps. Untick one to add another.`;
@@ -1191,6 +1261,31 @@ export function editTabForm(items: TabItem[], suggestions: Suggestion[], version
   return { mode: "edit", version, rows: [...rows, ...extra], errors: {} };
 }
 
+/** Edit tabs before she has any tab: no tab rows in the form. */
+export const isFirstList = (form: TabForm): boolean => !form.rows.some((r) => r.origin === "tab");
+
+/** "Edit tabs", pressed from any state of the band. With tabs, it is
+ *  `editTabForm`. With none yet, the same form plus one empty row of her own
+ *  to type in, so it never opens on nothing: the suggestions, if any,
+ *  unticked in the agent's order, then the empty row. `focus` is the field to
+ *  put her in: the empty row's name when there is one. */
+export function startEditForm(
+  items: TabItem[], suggestions: Suggestion[], max: number, version = 0,
+): { form: TabForm; focus: string | null } {
+  const base = editTabForm(items, suggestions, version);
+  if (items.length > 0) return { form: base, focus: base.rows[0] ? `${base.rows[0].rid}:check` : null };
+  const { form, rid } = addOwnRow(base, max);
+  return { form, focus: rid ? `${rid}:name` : base.rows[0] ? `${base.rows[0].rid}:check` : null };
+}
+
+/** A row of her own with nothing typed in it. In Edit tabs such a row is not
+ *  a change, is not checked and is not sent, so the empty row the form opens
+ *  with never stands in the way of ticking a suggestion. (In the question it
+ *  is still checked: there she pressed "Add a tab of my own" for it.) */
+const blankOwn = (r: TabRow): boolean =>
+  r.origin === "own" && cleanTabText(r.name) === "" && cleanTabText(r.about) === "";
+const idle = (form: TabForm, r: TabRow): boolean => form.mode === "edit" && blankOwn(r);
+
 const nextRid = (form: TabForm, prefix: string): string => {
   let i = 0;
   const used = new Set(form.rows.map((r) => r.rid));
@@ -1198,7 +1293,7 @@ const nextRid = (form: TabForm, prefix: string): string => {
   return `${prefix}${i}`;
 };
 
-export const tickedCount = (form: TabForm): number => form.rows.filter((r) => r.on).length;
+export const tickedCount = (form: TabForm): number => form.rows.filter((r) => r.on && !idle(form, r)).length;
 export const atLimit = (form: TabForm, max: number): boolean => tickedCount(form) >= max;
 
 /** Tick or untick. Ticking past `max` is refused: the row stays as it was. */
@@ -1271,12 +1366,12 @@ export const freshForForm = (form: TabForm, suggestions: Suggestion[]): number =
 export function checkRow(form: TabForm, rid: string, reserved: readonly string[]): TabForm {
   const row = form.rows.find((r) => r.rid === rid);
   if (!row) return form;
-  if (!row.on) {
+  if (!row.on || idle(form, row)) {
     const errors = { ...form.errors };
     delete errors[rid];
     return { ...form, errors };
   }
-  const others = form.rows.filter((r) => r.on && r.rid !== rid).map((r) => r.name);
+  const others = form.rows.filter((r) => r.on && r.rid !== rid && !idle(form, r)).map((r) => r.name);
   const name = nameProblem(row.name, { others, reserved });
   const about = row.origin === "own" ? aboutProblem(row.about) : null;
   const errs: TabRowErrors = {};
@@ -1292,7 +1387,7 @@ export function checkForm(form: TabForm, reserved: readonly string[], max: numbe
   const seen: string[] = [];
   let ticked = 0;
   for (const row of form.rows) {
-    if (!row.on) continue;
+    if (!row.on || idle(form, row)) continue;
     ticked += 1;
     const errs: TabRowErrors = {};
     const name = nameProblem(row.name, { others: seen, reserved });
@@ -1318,10 +1413,11 @@ export function firstError(form: TabForm): { rid: string; field: "name" | "about
   return null;
 }
 
-/** In Edit tabs: whether anything differs from how the form opened. */
+/** In Edit tabs: whether anything differs from how the form opened. A row of
+ *  her own counts once something is typed in it. */
 export function isDirty(form: TabForm): boolean {
   return form.rows.some((r) =>
-    r.origin === "own"
+    (r.origin === "own" && !blankOwn(r))
     || r.on !== r.was.on
     || (r.on && (cleanTabText(r.name) !== cleanTabText(r.was.name) || cleanTabText(r.about) !== cleanTabText(r.was.about))));
 }
@@ -1334,6 +1430,11 @@ export function countLine(form: TabForm, max: number): { text: string; blocked: 
   const k = tickedCount(form);
   if (form.mode === "edit") {
     if (!isDirty(form)) return { text: "No changes yet.", blocked: true, limit: false };
+    // Her first list, with nothing in it that would be sent: saving it would
+    // only record an empty answer.
+    if (isFirstList(form) && !form.rows.some((r) => r.on && !idle(form, r))) {
+      return { text: TABS_NONE_TICKED_EDIT, blocked: true, limit: false };
+    }
     return k >= max ? { text: limitLine(max), blocked: false, limit: true } : null;
   }
   if (k === 0) return { text: "No tab is ticked. Tick at least one, or choose Not now.", blocked: true, limit: false };
@@ -1377,7 +1478,7 @@ export function rowSide(row: TabRow): string | null {
  *  suggestion's model-written one could not be fixed by her if the server
  *  refused it. */
 export function choicesOf(form: TabForm): { items: InboxTabChoice[]; rids: string[] } {
-  const ticked = form.rows.filter((r) => r.on);
+  const ticked = form.rows.filter((r) => r.on && !idle(form, r));
   return {
     items: ticked.map((r) => ({
       id: r.origin === "tab" ? r.id : null,

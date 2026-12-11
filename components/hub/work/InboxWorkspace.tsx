@@ -326,9 +326,9 @@ export function InboxWorkspace() {
         )}
       />
 
-      {/* Work tabs: one position in every state, directly under the head. It
-          draws nothing for an older backend or while the headline names a
-          more basic fix. */}
+      {/* Work tabs: one position in every state, directly under the head,
+          always with "Edit tabs". It draws nothing only while the headline
+          names a more basic fix (`TABS_HIDDEN_IN`). */}
       <InboxTabsBand data={data} state={state} patch={patch} reload={reload} />
 
       {/* Ask about your mail: after Work tabs (whose one-time question must

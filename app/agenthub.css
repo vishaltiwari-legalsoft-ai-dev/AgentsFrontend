@@ -3475,6 +3475,10 @@ textarea { resize: vertical; line-height: 1.55; }
 .inbox .tabs .rule-head h2 { width: fit-content; }
 .inbox .tabs .rule-head .hook__note { margin-top: 3px; max-width: 62ch; line-height: 1.45; }
 .inbox .tabs .rule-head .aside { display: inline-flex; gap: var(--s3); }
+/* The head's right side: any quiet links, then "Edit tabs" — the band's one filled
+   accent button (`.btn--mark`), at full height, in every state. It never shrinks; the
+   story beside it wraps instead. */
+.inbox .tabs__top { display: flex; align-items: center; gap: var(--s3); flex: 0 0 auto; }
 .inbox .tabs .err { color: var(--fg); }
 .inbox .tabs > .err { width: fit-content; max-width: 76ch; }
 /* Disabled with a reason: it looks disabled but stays focusable, and its line says why. */
@@ -3512,7 +3516,10 @@ textarea { resize: vertical; line-height: 1.55; }
 .inbox .trow .inp[aria-invalid="true"] { border-color: var(--fg); }
 .inbox .trow .err { margin: 0; }
 .inbox .trow b.trow__name, .inbox .trow a.trow__name { font-size: 13px; font-weight: 650; color: var(--fg); }
-.inbox .trow__about { display: block; font-size: 12px; line-height: 1.45; color: var(--fg-2); max-width: 76ch; }
+.inbox .trow__about { display: block; font-size: 12px; line-height: 1.45; color: var(--fg-2); max-width: 76ch; overflow-wrap: anywhere; }
+/* A description past the old 120-character limit: two lines, then "Show more". */
+.inbox .trow__about.is-folded { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.inbox .trow__more { font-size: 11px; font-stretch: 84%; font-weight: 650; color: var(--fg-3); }
 .inbox .trow__ex { display: block; width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--fg-3); }
 .inbox .trow__n {
   display: grid; gap: 6px; justify-items: end;
@@ -3569,6 +3576,8 @@ textarea { resize: vertical; line-height: 1.55; }
   .inbox .ctl { justify-content: flex-start; }
 }
 @media (max-width: 720px) {
+  /* "Edit tabs" drops under the title rather than squeezing the story. */
+  .inbox .tabs .rule-head { flex-wrap: wrap; }
   .inbox .trow { grid-template-columns: auto minmax(0, 1fr); }
   .inbox .trow__n { grid-column: 2; justify-items: start; padding-top: 0; text-align: left; }
   .inbox .trow.is-read { grid-template-columns: minmax(0, 1fr); }

@@ -4,8 +4,13 @@
  *
  *  Once the agent has read the last 90 days it proposes kinds of work as tabs
  *  in her sheet, and she confirms on this one band: on the first connect, and
- *  again after a reconnect ("Keep these tabs" / "Change tabs"). It sits under
- *  the page head in every state and only changes height.
+ *  again after a reconnect ("Keep these tabs"). It sits under the page head in
+ *  every state and only changes height.
+ *
+ *  "Edit tabs" is the band's largest control, at the top right of its head in
+ *  every state it is drawn in — while the agent is still reading, too — so
+ *  she never has to wait for the agent, or hunt, to shape her own list. Only
+ *  the open Edit tabs form itself goes without it.
  *
  *  Every sentence and every rule comes from `./inbox.ts` (`tabsBand`, the form
  *  functions, the name rules), where it is tested. This file draws, holds the
@@ -19,19 +24,21 @@
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
-  ApiError, apiBody, apiCode, apiStatus, inboxTabsDismiss, inboxTabsExamples, inboxTabsSave, inboxTabsSuggest,
-  isTimeoutError, type InboxProfile, type InboxStatus,
+  apiBody, apiCode, apiStatus, inboxTabsDismiss, inboxTabsExamples, inboxTabsSave, inboxTabsSuggest,
+  type InboxProfile, type InboxStatus,
 } from "@/lib/api";
 import { useHub } from "../context";
+import { Ic } from "../Sprite";
 import { RuleHead } from "../ui";
 import {
-  DEFAULT_MAX_TABS, DEFAULT_RESERVED, TABS_CONFLICT, TABS_EDIT_STORY, TABS_EXAMPLES_FAILED, TABS_LATER, TABS_LOOKING,
-  TABS_NEW_READY, TABS_NOTHING_NEW, TABS_NO_ANSWER, TABS_OWN_HINT, TABS_READY_REST, TABS_READY_SECOND,
-  TABS_SAVED_EDIT, TABS_SAVED_NEW, TABS_SUGGEST_AGAIN_NOTE, TABS_SUGGEST_LIMIT,
-  addOwnRow, alwaysOnLine, atLimit, checkForm, checkRow, choicesOf, countLine, describeRow, editTabForm, exampleLine,
-  firstError, freshForForm, appendSuggestions, keptChoices, newTabForm, readTabs, readyStory, removeRow, renameRow,
-  rowNote, rowSide, serverTabErrors, staleLine, tabsBand, tabsBroughtBack, tabsNothingSaved, tickLabel, tickRow,
-  trimStop, type InboxState, type TabForm, type TabLine, type TabRow,
+  DEFAULT_MAX_TABS, DEFAULT_RESERVED, TABS_ABOUT_LESS, TABS_ABOUT_MORE, TABS_CONFLICT, TABS_EDIT_FIRST_STORY,
+  TABS_EDIT_STORY, TABS_EXAMPLES_FAILED, TABS_LATER, TABS_LOOKING, TABS_NEW_READY, TABS_NOTHING_NEW, TABS_OWN_HINT,
+  TABS_READING_STORY, TABS_READY_REST, TABS_READY_SECOND, TABS_SAVED_EDIT, TABS_SAVED_NEW, TABS_SUGGEST_AGAIN_NOTE,
+  TABS_SUGGEST_LIMIT, TABS_WORKING_STORY,
+  aboutCharsLeft, aboutFolds, addOwnRow, alwaysOnLine, atLimit, checkForm, checkRow, choicesOf, countLine, describeRow,
+  exampleLine, firstError, freshForForm, appendSuggestions, isFirstList, keptChoices, newTabForm, readTabs, readyStory,
+  removeRow, renameRow, rowNote, rowSide, serverTabErrors, staleLine, startEditForm, tabsBand, tabsBroughtBack,
+  tabsNothingSaved, tabsReason, tickLabel, tickRow, trimStop, type InboxState, type TabForm, type TabLine, type TabRow,
 } from "./inbox";
 
 const TITLE_ID = "inbox-tabs-title";
@@ -42,16 +49,8 @@ const LIST_ID = "inbox-tabs-list";
 type Busy = "save" | "dismiss" | "suggest" | "keep" | `bring:${string}` | null;
 /** Where focus goes after the next render: a named control, or a row field
  *  as `"<rid>:check" | "<rid>:name" | "<rid>:about"`. */
-type FocusTo = "heading" | "add" | "side" | "err" | string;
-
-/** What the failure line says. A timeout keeps its own words; a refusal with
- *  a sentence of the server's keeps that; anything else is "the server did
- *  not answer", as the spec asks for network errors and 5xx. */
-const reasonOf = (e: unknown): string => {
-  if (isTimeoutError(e)) return e.message;
-  if (e instanceof ApiError && e.body && e.message.trim() && e.message !== "Request failed") return e.message;
-  return TABS_NO_ANSWER;
-};
+type FocusTo = "heading" | "add" | "side" | "edit" | "err" | string;
+type Field = HTMLInputElement | HTMLTextAreaElement;
 
 /** On the form's buttons and checkboxes: a press does not take focus out of
  *  the name being typed. Leaving a field checks it, and the error line that
@@ -61,8 +60,10 @@ const reasonOf = (e: unknown): string => {
  *  itself. Keyboard use is unaffected. */
 const keepFocus = (e: { preventDefault: () => void }) => e.preventDefault();
 
-/** Enter in a name or description only leaves the field (which validates
- *  it). Tabs are made only from the button, so a rename never makes tabs. */
+/** Enter in a name only leaves the field (which validates it). Tabs are made
+ *  only from the button, so a rename never makes tabs. The description is a
+ *  textarea, where Enter is a new line as anywhere else; line breaks become
+ *  spaces when it is saved (`cleanTabText`). */
 const enterLeaves = (e: KeyboardEvent<HTMLInputElement>) => {
   if (e.key === "Enter") {
     e.preventDefault();
@@ -90,8 +91,9 @@ export function InboxTabsBand({ data, state, patch, reload }: {
   const [form, setForm] = useState<TabForm | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  /** A write answered 404: work tabs are not on for this account (any more). */
-  const [off, setOff] = useState(false);
+  /** The form that was open when "Edit tabs" was pressed (the question, say),
+   *  so Cancel goes back to it as she left it rather than dropping it. */
+  const backTo = useRef<TabForm | null>(null);
   /** `null` = hidden. Keyed by suggestion key; never written to storage. */
   const [examples, setExamples] = useState<Record<string, string | null> | null>(null);
   const [exLoading, setExLoading] = useState(false);
@@ -106,9 +108,10 @@ export function InboxTabsBand({ data, state, patch, reload }: {
   const head = useRef<HTMLHeadingElement>(null);
   const addBtn = useRef<HTMLButtonElement>(null);
   const sideBtn = useRef<HTMLButtonElement>(null);
+  const editBtn = useRef<HTMLButtonElement>(null);
   const errLine = useRef<HTMLParagraphElement>(null);
-  const fields = useRef(new Map<string, HTMLInputElement>());
-  const field = (key: string) => (el: HTMLInputElement | null) => {
+  const fields = useRef(new Map<string, Field>());
+  const field = (key: string) => (el: Field | null) => {
     if (el) fields.current.set(key, el);
     else fields.current.delete(key);
   };
@@ -129,6 +132,7 @@ export function InboxTabsBand({ data, state, patch, reload }: {
       setForm(null);
       setExamples(null);
       setFailure(null);
+      backTo.current = null;
     }
   }, [kind]);
 
@@ -139,6 +143,7 @@ export function InboxTabsBand({ data, state, patch, reload }: {
     const el = focusTo === "heading" ? head.current
       : focusTo === "add" ? addBtn.current
       : focusTo === "side" ? sideBtn.current
+      : focusTo === "edit" ? editBtn.current
       : focusTo === "err" ? errLine.current
       : fields.current.get(focusTo) ?? null;
     el?.focus();
@@ -155,10 +160,11 @@ export function InboxTabsBand({ data, state, patch, reload }: {
   }, [kind, failure]);
 
   const locked = busy !== null;
-  // From the profile, not the band: Edit tabs can be opened from the list or
-  // the reconnect question, and neither band carries it. No profile key (an
-  // older backend) means there is nothing to ask.
-  const canSuggest = read.profile !== null && read.profile.state !== "off"
+  // From the profile, not the band: Edit tabs can be opened from any state,
+  // and most bands do not carry it. No profile key (an older backend) means
+  // there is nothing to ask; nor while the first read runs, which makes the
+  // first suggestions on its own.
+  const canSuggest = read.profile !== null && read.profile.state !== "off" && read.profile.state !== "waiting"
     && read.profile.suggestLeft !== 0 && !limited;
 
   /* ------------------------------------------------------------ the form -- */
@@ -187,12 +193,28 @@ export function InboxTabsBand({ data, state, patch, reload }: {
     setFocusTo("add");
   };
 
+  /** "Edit tabs", from any state. With no tab yet the form opens with one
+   *  empty row of her own, focused, and the suggestions unticked. */
   const openEdit = (focusTabId: string | null = null) => {
-    const next = editTabForm(items, suggestions, version);
+    if (locked) return;
+    backTo.current = cur && cur.mode === "new" ? cur : null;
+    const { form: next, focus } = startEditForm(items, suggestions, max, version);
     setForm(next);
     setFailure(null);
+    setExamples(null);
     const row = focusTabId ? next.rows.find((r) => r.id === focusTabId) : null;
-    setFocusTo(row ? `${row.rid}:name` : firstCheck(next));
+    setFocusTo(row ? `${row.rid}:name` : focus);
+  };
+  /** Cancel in Edit tabs: back to the form she came from, if any, else to the
+   *  band; focus back on "Edit tabs" either way. */
+  const cancelEdit = () => {
+    if (locked) return;
+    const back = backTo.current;
+    backTo.current = null;
+    setForm(back);
+    setFailure(null);
+    setExamples(null);
+    setFocusTo("edit");
   };
   const seeSuggestions = () => {
     const next = newTabForm(suggestions, max, version);
@@ -203,29 +225,24 @@ export function InboxTabsBand({ data, state, patch, reload }: {
     setForm(null);
     setFailure(null);
     setExamples(null);
+    backTo.current = null;
     setFocusTo(to);
   };
 
-  /** The two answers every write shares. 409: her list moved somewhere else,
-   *  so say so in the server's words, reload, and start again from the list as
-   *  it now stands. 404: work tabs are not on for this account, so the band
-   *  stops drawing. `true` when handled. */
+  /** The answer every write shares. 409: her list moved somewhere else, so
+   *  say so in the server's words, reload, and start again from the list as it
+   *  now stands. `true` when handled. A 404 (no work tabs kept for this
+   *  account) is not handled here: it is a failure like any other, said in
+   *  words by `tabsReason`, with the band and whatever she typed left in
+   *  place. */
   const refused = (e: unknown): boolean => {
-    const status = apiStatus(e);
-    if (status === 404) {
-      setOff(true);
-      setForm(null);
-      setExamples(null);
-      setFailure(null);
-      reload();
-      return true;
-    }
-    if (status === 409) {
+    if (apiStatus(e) === 409) {
       const sent = apiBody(e).message;
       const inner = e instanceof Error && e.message !== "Request failed" ? e.message.trim() : "";
       setFailure(typeof sent === "string" && sent.trim() ? sent.trim() : inner || TABS_CONFLICT);
       setForm(null);
       setExamples(null);
+      backTo.current = null;
       setFocusTo("err");
       reload();
       return true;
@@ -257,7 +274,9 @@ export function InboxTabsBand({ data, state, patch, reload }: {
       if (tabs) patch((s) => ({ ...s, tabs }));
       setForm(null);
       setExamples(null);
-      toast(checked.mode === "edit" ? TABS_SAVED_EDIT : TABS_SAVED_NEW, "ok");
+      backTo.current = null;
+      // Her first list is new tabs, wherever the form was opened from.
+      toast(checked.mode === "edit" && !isFirstList(checked) ? TABS_SAVED_EDIT : TABS_SAVED_NEW, "ok");
       setFocusTo("heading");
       reload();
     } catch (e: unknown) {
@@ -272,7 +291,7 @@ export function InboxTabsBand({ data, state, patch, reload }: {
           return;
         }
       }
-      setFailure(tabsNothingSaved(reasonOf(e)));
+      setFailure(tabsNothingSaved(tabsReason(e)));
       setFocusTo("err");
     } finally {
       setBusy(null);
@@ -297,7 +316,7 @@ export function InboxTabsBand({ data, state, patch, reload }: {
       closeForm("side");
     } catch (e: unknown) {
       if (refused(e)) return;
-      setFailure(tabsNothingSaved(reasonOf(e)));
+      setFailure(tabsNothingSaved(tabsReason(e)));
       setFocusTo("err");
     } finally {
       setBusy(null);
@@ -319,7 +338,7 @@ export function InboxTabsBand({ data, state, patch, reload }: {
       reload();
     } catch (e: unknown) {
       if (refused(e)) return;
-      setFailure(tabsNothingSaved(reasonOf(e)));
+      setFailure(tabsNothingSaved(tabsReason(e)));
       setFocusTo("err");
     } finally {
       setBusy(null);
@@ -342,7 +361,7 @@ export function InboxTabsBand({ data, state, patch, reload }: {
     } catch (e: unknown) {
       if (refused(e)) return;
       if (apiStatus(e) === 429 || apiCode(e) === "limit") setLimited(true);
-      else setAskErr(`The agent was not asked — ${trimStop(reasonOf(e))}.`);
+      else setAskErr(`The agent was not asked — ${trimStop(tabsReason(e))}.`);
     } finally {
       setBusy(null);
     }
@@ -382,7 +401,7 @@ export function InboxTabsBand({ data, state, patch, reload }: {
 
   /* -------------------------------------------------------------- render -- */
 
-  if (!band || off) return null;
+  if (!band) return null;
 
   const failLine = failure && (
     <p className="err" role="alert" tabIndex={-1} ref={errLine}>{failure}</p>
@@ -394,26 +413,53 @@ export function InboxTabsBand({ data, state, patch, reload }: {
     </>
   );
 
+  /** "Edit tabs": the accent's filled button at full height, top right of
+   *  the head, in every view but the open Edit tabs form. In a form she is
+   *  typing in, a press does not take focus out of the field (`keepFocus`). */
+  const editButton = (inForm: boolean) => (
+    <button
+      ref={editBtn}
+      type="button"
+      className="btn btn--mark"
+      disabled={locked}
+      onMouseDown={inForm ? keepFocus : undefined}
+      onClick={() => openEdit()}
+    >
+      <Ic name="draft" />
+      {band.edit}
+    </button>
+  );
+  /** The head's right-hand side: any quiet links, then "Edit tabs". */
+  const headSide = (links: ReactNode, edit: ReactNode) => (
+    <div className="tabs__top">
+      {links}
+      {edit}
+    </div>
+  );
+
   /* ---- the form: the question (new) or Edit tabs (edit) ---- */
   if (cur) {
     const edit = cur.mode === "edit";
+    const first = edit && isFirstList(cur);
     const line = countLine(cur, max);
     const limit = atLimit(cur, max);
     const hasSuggestions = cur.rows.some((r) => r.origin === "suggestion");
     const exampleKeys = cur.rows.some((r) => r.origin === "suggestion" && r.key);
     const working = read.profile?.state === "requested";
+    const reading = read.profile?.state === "waiting";
     const fresh = read.profile?.state === "ready" ? freshForForm(cur, suggestions) : 0;
     const saving = busy === "save";
     const stale = !edit && hasSuggestions ? staleLine(read.profile) : null;
 
-    const story = edit ? TABS_EDIT_STORY
+    const story = edit ? (first ? TABS_EDIT_FIRST_STORY : TABS_EDIT_STORY)
       : hasSuggestions ? readyStory(read.profile)
       : band.kind === "few" || band.kind === "no_groups" || band.kind === "unavailable" ? band.story
       : null;
 
     const more = edit ? (
       <>
-        {working ? <span className="hook__note" role="status">{TABS_LOOKING}</span>
+        {working ? <span className="hook__note" role="status">{first ? TABS_WORKING_STORY : TABS_LOOKING}</span>
+          : reading ? <span className="hook__note">{TABS_READING_STORY}</span>
           : fresh > 0 ? (
             <span className="hook__note" role="status">
               {TABS_NEW_READY}{" "}
@@ -437,14 +483,15 @@ export function InboxTabsBand({ data, state, patch, reload }: {
     // Only while suggestions are listed; tabs that already exist show none.
     const showEx = exampleKeys;
     const exOpen = examples !== null || exLoading;
-    const aside = (
+    const showSuggest = canSuggest && (edit ? !working : stale !== null);
+    const links = (showEx || showSuggest) && (
       <span className="aside">
         {showEx && (
           <button type="button" className="aside--go" aria-expanded={exOpen} disabled={locked} onMouseDown={keepFocus} onClick={() => void toggleExamples()}>
             {exOpen ? "Hide examples" : "Show examples"}
           </button>
         )}
-        {canSuggest && (edit ? !working : stale !== null) && (
+        {showSuggest && (
           <button type="button" className="aside--go" disabled={locked} onMouseDown={keepFocus} onClick={() => void suggest()}>
             Suggest again
           </button>
@@ -452,7 +499,9 @@ export function InboxTabsBand({ data, state, patch, reload }: {
       </span>
     );
 
-    const fixed = edit ? null : alwaysOnLine(read.tabs?.fixedLive ?? []);
+    // Edit tabs shows none (it lists her tabs); her first list does, as the
+    // question does.
+    const fixed = edit && !first ? null : alwaysOnLine(read.tabs?.fixedLive ?? []);
 
     return (
       <section className="band tabs" aria-labelledby={TITLE_ID} aria-busy={locked || undefined}>
@@ -462,7 +511,7 @@ export function InboxTabsBand({ data, state, patch, reload }: {
           headRef={head}
           note={story ? <span role="status">{story}</span> : undefined}
           more={more}
-          aside={aside}
+          aside={headSide(links, !edit && editButton(true))}
         />
         {!edit && hasSuggestions && <p className="tabs__second">{TABS_READY_SECOND}</p>}
         {exFailed && <p className="hook__note tabs__exfail">{TABS_EXAMPLES_FAILED}</p>}
@@ -525,7 +574,7 @@ export function InboxTabsBand({ data, state, patch, reload }: {
             {saving ? (edit ? "Saving…" : "Making tabs…") : edit ? "Save changes" : "Make these tabs"}
           </button>
           {edit ? (
-            <button type="button" className="btn btn--quiet" disabled={locked} onMouseDown={keepFocus} onClick={() => closeForm("side")}>
+            <button type="button" className="btn btn--quiet" disabled={locked} onMouseDown={keepFocus} onClick={cancelEdit}>
               Cancel
             </button>
           ) : (
@@ -541,10 +590,13 @@ export function InboxTabsBand({ data, state, patch, reload }: {
 
   /* ---- every state without a form ---- */
 
+  /** One state's band. Its failure line follows the body, unless the body
+   *  places it itself (`inline`, for the two with rows and a button under
+   *  them). */
   const section = (
     story: string | null,
     body: ReactNode,
-    opts: { more?: ReactNode; aside?: ReactNode } = {},
+    opts: { more?: ReactNode; links?: ReactNode; inline?: boolean } = {},
   ) => (
     <section className="band tabs" aria-labelledby={TITLE_ID} aria-busy={locked || undefined}>
       <RuleHead
@@ -553,9 +605,10 @@ export function InboxTabsBand({ data, state, patch, reload }: {
         headRef={head}
         note={story ? <span role="status">{story}</span> : undefined}
         more={opts.more}
-        aside={opts.aside}
+        aside={headSide(opts.links ?? null, editButton(false))}
       />
       {body}
+      {!opts.inline && failLine}
     </section>
   );
 
@@ -571,17 +624,24 @@ export function InboxTabsBand({ data, state, patch, reload }: {
   );
 
   switch (band.kind) {
+    case "own":
+      return section(band.story, band.fixed && <p className="prio__from">{band.fixed}</p>);
+
     case "reading":
       return section(band.story, (
         <>
           <p className="tabs__say">{band.body}</p>
+          <p className="tabs__say">{band.own}</p>
           {band.fixed && <p className="prio__from">{band.fixed}</p>}
         </>
       ));
 
     case "working":
       return section(band.story, (
-        <p className="tabs__say"><span className="st running"><i aria-hidden="true" /></span>{band.body}</p>
+        <>
+          <p className="tabs__say"><span className="st running"><i aria-hidden="true" /></span>{band.body}</p>
+          <p className="tabs__say">{band.own}</p>
+        </>
       ));
 
     case "few":
@@ -638,6 +698,8 @@ export function InboxTabsBand({ data, state, patch, reload }: {
         </p>
       ));
 
+    // "Change tabs" was this question's second answer; "Edit tabs" at the top
+    // is the same action, so the question keeps one button of its own.
     case "reconnect":
       return section(band.story, (
         <>
@@ -655,13 +717,10 @@ export function InboxTabsBand({ data, state, patch, reload }: {
             >
               {busy === "keep" ? "Saving…" : "Keep these tabs"}
             </button>
-            <button ref={sideBtn} type="button" className="btn btn--quiet" disabled={locked} onClick={() => openEdit()}>
-              Change tabs
-            </button>
           </div>
           <p className="hook__note tabs__later">{TABS_LATER}</p>
         </>
-      ));
+      ), { inline: true });
 
     case "list": {
       const nothingNew = asked && !band.working && band.fresh === 0
@@ -680,13 +739,6 @@ export function InboxTabsBand({ data, state, patch, reload }: {
           {askLines}
         </>
       );
-      const aside = (
-        <span className="aside">
-          <button ref={sideBtn} type="button" className="aside--go" disabled={locked} onClick={() => openEdit()}>
-            Edit tabs
-          </button>
-        </span>
-      );
       return section(band.story, (
         <>
           <ul className="rows tabs__list" aria-label="Your work tabs">
@@ -704,7 +756,7 @@ export function InboxTabsBand({ data, state, patch, reload }: {
           {failLine}
           {band.fixed && <p className="prio__from">{band.fixed}</p>}
         </>
-      ), { more, aside });
+      ), { more, inline: true });
     }
   }
 }
@@ -724,7 +776,7 @@ function FormRow({
   locked: boolean;
   /** Unticked at the cap: the checkbox says why instead of ticking. */
   capped: boolean;
-  field: (key: string) => (el: HTMLInputElement | null) => void;
+  field: (key: string) => (el: Field | null) => void;
   onTick: (rid: string, on: boolean) => void;
   onRename: (rid: string, v: string) => void;
   onDescribe: (rid: string, v: string) => void;
@@ -734,6 +786,12 @@ function FormRow({
   const id = `inbox-tab-${row.rid}`;
   const own = row.origin === "own";
   const note = mode === "edit" ? rowNote(row) : null;
+  const left = own ? aboutCharsLeft(row.about) : null;
+  const aboutDescribedBy = [
+    errors.about ? `${id}-derr` : null,
+    left ? `${id}-left` : null,
+    `${id}-hint`,
+  ].filter(Boolean).join(" ");
   const describedBy = [
     !own && row.about ? `${id}-about` : null,
     `${id}-side`,
@@ -775,26 +833,28 @@ function FormRow({
         {own ? (
           <>
             <label className="sr" htmlFor={`${id}-desc`}>What goes in this tab (optional)</label>
-            <input
+            {/* No `maxLength`: a long paste is kept whole and the line under
+                it says how far over it is, rather than cut off unseen. */}
+            <textarea
               ref={field(`${row.rid}:about`)}
               id={`${id}-desc`}
               className="inp trow__desc"
-              type="text"
+              rows={3}
               autoComplete="off"
               value={row.about}
-              placeholder="What goes in it, in one line (optional)"
+              placeholder="What goes in it (optional)"
               disabled={locked}
               aria-invalid={errors.about ? true : undefined}
-              aria-describedby={errors.about ? `${id}-derr ${id}-hint` : `${id}-hint`}
+              aria-describedby={aboutDescribedBy}
               onChange={(e) => onDescribe(row.rid, e.target.value)}
               onBlur={() => onLeave(row.rid)}
-              onKeyDown={enterLeaves}
             />
             {errors.about && <p className="err" id={`${id}-derr`} role="alert">{errors.about}</p>}
+            {left && <span className="hook__note" id={`${id}-left`}>{left}</span>}
             <span className="hook__note" id={`${id}-hint`}>{TABS_OWN_HINT}</span>
           </>
         ) : (
-          row.about && <span className="trow__about" id={`${id}-about`}>{row.about}</span>
+          row.about && <AboutText id={`${id}-about`} text={row.about} inForm />
         )}
         {example && <span className="trow__ex">{example}</span>}
         {mode === "edit" && row.origin === "suggestion" && <span className="tag">Suggested</span>}
@@ -839,7 +899,7 @@ function ReadRow({ line: l, showAbout = false, locked = false, bringing = false,
         ) : (
           <b className="trow__name">{l.name}</b>
         )}
-        {showAbout && l.about && <span className="trow__about">{l.about}</span>}
+        {showAbout && l.about && <AboutText text={l.about} />}
         {l.note && <span className="hook__note">{l.note}</span>}
       </div>
       <div className="trow__n">
@@ -862,5 +922,46 @@ function ReadRow({ line: l, showAbout = false, locked = false, bringing = false,
         )}
       </div>
     </li>
+  );
+}
+
+/** A tab's description as text. Up to `TAB_ABOUT_FOLD` characters it is drawn
+ *  whole, as before; longer, two lines high with "Show more", so a 1,000
+ *  character description cannot push the rest of the band out of view. The
+ *  full text is always in the DOM (a screen reader reads it all), and the
+ *  button appears only when the two lines really cut it off at this width. */
+function AboutText({ text, id, inForm = false }: { text: string; id?: string; inForm?: boolean }) {
+  const folds = aboutFolds(text);
+  const [open, setOpen] = useState(false);
+  const [cut, setCut] = useState(folds);
+  const box = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el || !folds || open) return;
+    const check = () => setCut(el.scrollHeight > el.clientHeight + 1);
+    check();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(check);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [folds, open, text]);
+
+  return (
+    <>
+      <span ref={box} id={id} className={`trow__about${folds && !open ? " is-folded" : ""}`}>{text}</span>
+      {folds && (cut || open) && (
+        <button
+          type="button"
+          className="aside--go trow__more"
+          aria-expanded={open}
+          aria-controls={id}
+          onMouseDown={inForm ? keepFocus : undefined}
+          onClick={() => setOpen((o) => !o)}
+        >
+          {open ? TABS_ABOUT_LESS : TABS_ABOUT_MORE}
+        </button>
+      )}
+    </>
   );
 }
