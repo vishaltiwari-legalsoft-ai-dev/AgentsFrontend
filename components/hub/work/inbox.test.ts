@@ -1809,6 +1809,10 @@ describe("work tabs: how the band draws Edit tabs and the description", () => {
     expect(button).not.toMatch(/btn--sm|btn--quiet|aside--go/);
     expect(button).toContain('<Ic name="draft" />');
     expect(button).toContain("{band.edit}");
+    // One step larger than the panel's other buttons (`.btn` is 34px / 13px).
+    expect(src("../../../app/agenthub.css")).toContain(
+      ".inbox .tabs__top > .btn--mark { min-height: 40px; padding: 0 18px; font-size: 15px; font-weight: 600; box-shadow: var(--shadow-sm); }",
+    );
   });
 
   it("sits in the head of every state without a form, and of the question's form, never behind a menu", () => {

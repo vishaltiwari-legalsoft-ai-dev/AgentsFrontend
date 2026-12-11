@@ -3479,6 +3479,10 @@ textarea { resize: vertical; line-height: 1.55; }
    accent button (`.btn--mark`), at full height, in every state. It never shrinks; the
    story beside it wraps instead. */
 .inbox .tabs__top { display: flex; align-items: center; gap: var(--s3); flex: 0 0 auto; }
+/* One step larger than every other button on the panel, as the owner asked: the one
+   control on this band she must never have to look for. Same accent, same placement. */
+.inbox .tabs__top > .btn--mark { min-height: 40px; padding: 0 18px; font-size: 15px; font-weight: 600; box-shadow: var(--shadow-sm); }
+.inbox .tabs__top > .btn--mark svg { width: 18px; height: 18px; }
 .inbox .tabs .err { color: var(--fg); }
 .inbox .tabs > .err { width: fit-content; max-width: 76ch; }
 /* Disabled with a reason: it looks disabled but stays focusable, and its line says why. */
