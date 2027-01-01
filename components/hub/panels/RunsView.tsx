@@ -224,9 +224,7 @@ export function RunsView() {
 
       <div className="facets" role="group" aria-label="Specialist">
         <Facet on={agent === "all"} label="All specialists" onClick={() => setAgent("all")} />
-        {/* An early specialist does not file its runs here yet, so it gets no
-            chip: a zero beside its name would be a false count. */}
-        {LIVE_AGENTS.filter((a) => !a.early).map((a) => {
+        {LIVE_AGENTS.map((a) => {
           // Counts come from the caller's own overview, and only when it is the
           // whole record. The team list has no overview at all, so its chips
           // carry no count rather than a wrong one.

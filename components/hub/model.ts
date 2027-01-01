@@ -18,9 +18,6 @@ export interface HubAgent {
   role: string;
   /** Wired to a live backend. Everything else is catalogue only. */
   live: boolean;
-  /** Live, but it runs no model and files no runs in this console yet, so
-   *  Runs and Models leave it out rather than show a false zero. */
-  early?: boolean;
   desc: string;
   /** What one run hands back, in the agent's own terms. */
   makes: string;
@@ -33,9 +30,9 @@ export const AGENTS: HubAgent[] = [
     makes: "A finished PNG for a social creative, or a PDF for a brochure or flyer. You approve the work before it is made.",
   },
   {
-    id: "a14", mono: "G2", name: "Graphic Designer 2.0", role: "Brand design studio", live: true, early: true,
-    desc: "Lays out on-brand posts in every size, fits your photo to each of them, and keeps every brand's looks and finished designs in one place.",
-    makes: "Editable designs in every size you ask for, as PNG files.",
+    id: "a14", mono: "G2", name: "Graphic Designer 2.0", role: "Brand design studio", live: true,
+    desc: "Reads your request, checks the facts on the brand's website, and makes three different designs with new pictures. Changes and resizes your own photos too.",
+    makes: "Three editable designs in every size you ask for, as PNG files.",
   },
   {
     id: "a2", mono: "SE", name: "SEO Analyst", role: "Search & rankings", live: true,
