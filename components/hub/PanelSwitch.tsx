@@ -31,6 +31,7 @@ import { InboxWorkspace } from "./work/InboxWorkspace";
 import { SeoWorkspace } from "./work/SeoWorkspace";
 import { BlogWorkspace } from "./work/BlogWorkspace";
 import { PrWorkspace } from "./work/PrWorkspace";
+import { DesignerWorkspace } from "./work/DesignerWorkspace";
 
 import { GraphicsStudioV2 } from "@/components/console/gd2/GraphicsStudioV2";
 import { startTypeFromRoute } from "@/components/console/creative/creativeFlow";
@@ -74,6 +75,9 @@ export function PanelSwitch({ route }: { route: Route }) {
     }
     if (agent.id === "a13") {
       return <PrWorkspace subject={route.work.subject} section={route.work.section} />;
+    }
+    if (agent.id === "a14") {
+      return <DesignerWorkspace subject={route.work.subject} section={route.work.section} />;
     }
     // One account, one sheet, one section: the route carries nothing it needs.
     if (agent.id === "a12") {

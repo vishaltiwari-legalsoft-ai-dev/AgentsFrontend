@@ -944,6 +944,7 @@
 [data-a="a9"] { --ac: #BE185D; --acb: #F472B6; }
 [data-a="a10"] { --ac: #4338CA; --acb: #818CF8; }
 [data-a="a12"] { --ac: #047857; --acb: #34D399; }
+[data-a="a14"] { --ac: #1746A2; --acb: #7EA6F5; }
 [data-theme="dark"] [data-a] { --ac: var(--acb); }
 
 .acards {
@@ -1580,4 +1581,24 @@
 @media (max-width: 680px) {
   .iss { flex-wrap: wrap; }
   .iss__go { margin-left: 50px; }
+}
+
+/* ---------- Graphic Designer 2.0: the studio fills the stage ---------- */
+
+/* It is a room to work in, not a page to read: no eyebrow, no reading
+   measure, and it ends where the window ends, scrolling inside itself. */
+.app2:has(.designer) { height: 100dvh; }
+.app2:has(.designer) .app2__stage {
+  display: flex; flex-direction: column; min-height: 0;
+  max-width: none; padding: 16px 16px 16px;
+}
+.app2:has(.designer) .wbar { flex: none; margin-bottom: 12px; }
+.app2:has(.designer) .app2__head { display: none; }
+.app2:has(.designer) .canvas { display: flex; min-height: 0; }
+.designer { flex: 1; width: 100%; border: 0; border-radius: 14px; background: #000; }
+@media (max-width: 640px) {
+  .app2:has(.designer) .app2__stage { padding: 12px 8px 8px; }
+  /* One row of tabs that slides, so the studio keeps the height. */
+  .app2:has(.designer) .wbar__sections { flex-wrap: nowrap; max-width: 100%; margin-left: 0; overflow-x: auto; scrollbar-width: none; }
+  .app2:has(.designer) .wbar__sec { flex: none; }
 }

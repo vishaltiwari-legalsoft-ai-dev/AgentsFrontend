@@ -118,7 +118,7 @@ export function ModelsView() {
   // passes its own id through to the model layer; one that runs on shared
   // credentials has nothing to choose, so it is named below instead of being
   // given a card full of dropdowns that would save nothing.
-  const withoutSlots = LIVE_AGENTS.filter((a) => !live.some((x) => x.id === a.id));
+  const withoutSlots = LIVE_AGENTS.filter((a) => !a.early && !live.some((x) => x.id === a.id));
 
   return (
     <>

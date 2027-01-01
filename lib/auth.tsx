@@ -78,6 +78,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setAuthToken(null);
     setUser(null);
+    // Graphic Designer 2.0 keeps a short session of its own for its pictures.
+    void fetch("/designer/api/session", { method: "DELETE" }).catch(() => undefined);
     try {
       localStorage.removeItem(STORAGE_KEY);
     } catch {

@@ -18,6 +18,9 @@ export interface HubAgent {
   role: string;
   /** Wired to a live backend. Everything else is catalogue only. */
   live: boolean;
+  /** Live, but it runs no model and files no runs in this console yet, so
+   *  Runs and Models leave it out rather than show a false zero. */
+  early?: boolean;
   desc: string;
   /** What one run hands back, in the agent's own terms. */
   makes: string;
@@ -28,6 +31,11 @@ export const AGENTS: HubAgent[] = [
     id: "a1", mono: "GD", name: "Graphic Designer", role: "Brand & visual assets", live: true,
     desc: "Produces on-brand social creatives, ad variants, brochures and flyers from a written brief.",
     makes: "A finished PNG for a social creative, or a PDF for a brochure or flyer. You approve the work before it is made.",
+  },
+  {
+    id: "a14", mono: "G2", name: "Graphic Designer 2.0", role: "Brand design studio", live: true, early: true,
+    desc: "Lays out on-brand posts in every size, fits your photo to each of them, and keeps every brand's looks and finished designs in one place.",
+    makes: "Editable designs in every size you ask for, as PNG files.",
   },
   {
     id: "a2", mono: "SE", name: "SEO Analyst", role: "Search & rankings", live: true,
@@ -91,7 +99,7 @@ export const AGENTS: HubAgent[] = [
 export const LIVE_AGENTS = AGENTS.filter((a) => a.live);
 export const agentById = (id: string): HubAgent | undefined => AGENTS.find((a) => a.id === id);
 
-/** Agent id to workspace slug, for the seven that have a workspace behind them. */
+/** Agent id to workspace slug, for the eight that have a workspace behind them. */
 export const WORKSPACE_SLUG: Record<string, string> = {
   a1: "art",
   a2: "seo",
@@ -100,6 +108,7 @@ export const WORKSPACE_SLUG: Record<string, string> = {
   a10: "geo",
   a12: "inbox",
   a13: "pr",
+  a14: "designer",
 };
 
 export const agentBySlug = (slug: string): HubAgent | undefined =>

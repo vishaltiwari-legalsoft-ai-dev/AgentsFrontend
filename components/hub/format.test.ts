@@ -17,6 +17,7 @@ import {
   usesSubjectPicker,
   type PanelId, type Viewer,
  } from "./model";
+import { designerPlace } from "./work/designer";
 
 /* `until` mirrors `ago`, and like it takes an explicit `now` so a test never
  * depends on the machine's clock. */
@@ -139,6 +140,37 @@ describe("what the scope wall leaves untouched", () => {
       expect(canOpenWorkspace("mr", v)).toBe(true);
       expect(canOpenWorkspace("art", v)).toBe(true);
     }
+  });
+});
+
+describe("the second designer", () => {
+  it("is offered beside the first to everyone who is not scoped", () => {
+    for (const v of [MEMBER, ADMIN, CREATOR, STORED_BEFORE]) {
+      expect(agentsFor(v).map((a) => a.id)).toEqual(expect.arrayContaining(["a1", "a14"]));
+      expect(routeFromHash("#/w/designer/legalsoft/all", v).work)
+        .toEqual({ slug: "designer", subject: "legalsoft", section: "all" });
+    }
+  });
+
+  it("stays closed to a GEO-only account", () => {
+    expect(canOpenWorkspace("designer", SCOPED)).toBe(false);
+    expect(routeFromHash("#/w/designer", SCOPED)).toEqual({ panel: "home", work: null });
+  });
+});
+
+describe("designerPlace", () => {
+  it("reads the brand and the tab from the route", () => {
+    expect(designerPlace("legalsoft", "all")).toEqual({ brand: "legalsoft", view: "all" });
+    expect(designerPlace("", "book")).toEqual({ brand: "", view: "book" });
+  });
+
+  it("starts at Create when the route names no tab, or one that does not exist", () => {
+    expect(designerPlace("", "")).toEqual({ brand: "", view: "home" });
+    expect(designerPlace("medvirtual", "nope")).toEqual({ brand: "medvirtual", view: "home" });
+  });
+
+  it("understands a tab opened from Ctrl K after a reload", () => {
+    expect(designerPlace("all", "")).toEqual({ brand: "", view: "all" });
   });
 });
 

@@ -116,6 +116,20 @@ export const WORKSPACES: WorkspaceDef[] = [
     ],
   },
   {
+    // The studio switches brands itself, so there is no subject list here; the
+    // brand on stage still rides the route, `#/w/designer/<brandId>/<tab>`.
+    slug: "designer",
+    agentId: "a14",
+    subjectNoun: "brand",
+    subjectPlural: "brands",
+    sections: [
+      { id: "home", label: "Create", icon: "sweep" },
+      { id: "all", label: "All work", icon: "library" },
+      { id: "studio", label: "Your design", icon: "layers" },
+      { id: "book", label: "Brand book", icon: "kit" },
+    ],
+  },
+  {
     // One section, and no subjects: the workspace is one account's Gmail and
     // one sheet, so there is nothing to pick between. The section still goes
     // in the rail, because the rail's workspace group is also the way out and
